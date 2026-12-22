@@ -1,4 +1,6 @@
 import { WeeklyEmailGate1795176000000 } from './migrations/1795176000000-WeeklyEmailGate.js';
+import { CrossCheckApiDocsComparisonSnapshotMigration1783600000000 } from '../../../cross-check/infrastructure/database/migrations/1783600000000-CrossCheckApiDocsComparisonSnapshotMigration.js';
+import { CrossCheckRadarNetworkComparisonSnapshotMigration1783800000000 } from '../../../cross-check/infrastructure/database/migrations/1783800000000-CrossCheckRadarNetworkComparisonSnapshotMigration.js';
 import { ArchiveIntegrityNotificationState1793635200000 } from './migrations/1793635200000-ArchiveIntegrityNotificationState.js';
 import { HistoryArchiveHeaderProofRepairQueueKindMigration1793384400000 } from '../../../history-scan-coordinator/infrastructure/database/migrations/1793384400000-HistoryArchiveHeaderProofRepairQueueKindMigration.js';
 import { HistoryArchiveFailureSummarySnapshotMigration1788832000000 } from '../../../history-scan-coordinator/infrastructure/database/migrations/1788832000000-HistoryArchiveFailureSummarySnapshotMigration.js';
@@ -105,6 +107,8 @@ import { FullHistoryPromotionCheckpointIndexMigration1788592000000 } from '@hist
 // Explicit registration prevents TypeORM from replaying pre-baseline migrations.
 export const managedMigrations = [
 	ArchiveIntegrityNotificationState1793635200000,
+	CrossCheckApiDocsComparisonSnapshotMigration1783600000000,
+	CrossCheckRadarNetworkComparisonSnapshotMigration1783800000000,
 	HistoryArchiveObjectClaimCursorMigration1784780000000,
 	HistoryArchiveWorkerStatusMigration1784790000000,
 	OrganizationTomlEvidenceMigration1784795000000,
