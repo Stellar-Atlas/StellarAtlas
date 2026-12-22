@@ -251,6 +251,8 @@ github.com/stellar/go-stellar-sdk v0.8.0 h1:PU0iM2deEly7qs60BGnm2L+lE3WtrvED3WT/
 github.com/stellar/go-stellar-sdk v0.8.0/go.mod h1:TE/oIrVngAujvcalNBggneqRLI3wSlUZb2pWYyqU3QA=
 github.com/stellar/go-stellar-xdr-json v0.0.0-20260818190510-707287dd9837 h1:umMplbEsw2B2kGuAyGclAn6BIqzhDopnrRN7L32Waqc=
 github.com/stellar/go-stellar-xdr-json v0.0.0-20260818190510-707287dd9837/go.mod h1:UEZ6EvdC3Cou6N46OJ5SXvbWTlod8gOUI/CvhY1JVaM=
+github.com/stellar/go-stellar-xdr-json v0.0.0-20261030210117-c68093a10a8a h1:pBwYuwOaDG9VM+qOLseOWBBkSsa2gmShAJyOvBe6RtQ=
+github.com/stellar/go-stellar-xdr-json v0.0.0-20261030210117-c68093a10a8a/go.mod h1:UEZ6EvdC3Cou6N46OJ5SXvbWTlod8gOUI/CvhY1JVaM=
 github.com/stellar/go-xdr v0.0.0-20260806060815-dc590f17552a h1:40YIhQusSioBKDW5Tr+YdjoXphcVeu7eXUS2ibMQBTs=
 github.com/stellar/go-xdr v0.0.0-20260806060815-dc590f17552a/go.mod h1:If+U9Z1W5xU97VrOgJandQT+2dN7/iOpkCrxBJEyF80=
 github.com/stellar/stellar-etl/v2 v2.8.25 h1:oUz5x2WQ4JlloySBqpDmxkOtzgHCCKxxOnN98KEGrDM=
