@@ -99,7 +99,7 @@ require (
 	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.7.0 // indirect
 	github.com/stellar/go-stellar-sdk v0.8.0
-	github.com/stellar/go-stellar-xdr-json v0.0.0-20260818190510-707287dd9837
+	github.com/stellar/go-stellar-xdr-json v0.0.0-20261030210117-c68093a10a8a
 	github.com/stellar/go-xdr v0.0.0-20260806060815-dc590f17552a // indirect
 	github.com/stretchr/objx v0.5.2 // indirect
 	github.com/stretchr/testify v1.11.1 // indirect
