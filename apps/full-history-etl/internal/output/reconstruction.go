@@ -52,6 +52,9 @@ func OpenProjection(directory string, maxBytes int64, s Specification) (*Collect
 		sink = c.ContractEvents
 	case "ledger-entry-changes":
 		c.LedgerEntryChanges, err = newLedgerEntryChangeSink(directory, b, s, s.SchemaVersion == CompactLedgerEntryChangeSchemaVersion)
+		if legacy, ok := c.LedgerEntryChanges.(*Sink[model.LedgerEntryChange]); ok && err == nil {
+			legacy.writer.MarshalFunc = marshalLegacyLedgerChanges
+		}
 		sink = c.LedgerEntryChanges
 	case "account-state-changes":
 		c.AccountStateChanges, err = newSink[model.AccountStateChange](directory, b, s)

@@ -18,6 +18,54 @@ import (
 
 const fixtureName = "FCD285FF--53312000.xdr.zstd"
 
+func TestSingleRegisteredFrameRejectsAuthenticatedExtraOrShortData(t *testing.T) {
+	const seq = 53312000
+	compressed, err := os.ReadFile(fixturePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := zstd.NewReader(nil, zstd.WithDecoderMaxMemory(8<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dec.Close()
+	raw, err := dec.DecodeAll(compressed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close()
+	for _, tc := range []struct {
+		name string
+		data []byte
+		good bool
+	}{
+		{"exact", raw, true},
+		{"extra", append(append([]byte(nil), raw...), 0, 0, 0, 0), false},
+		{"short", raw[:len(raw)-4], false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "source.zst")
+			if err := os.WriteFile(p, enc.EncodeAll(tc.data, nil), 0600); err != nil {
+				t.Fatal(err)
+			}
+			sha := sha256.Sum256(tc.data)
+			frame := SourceFrame{Start: seq, End: seq, Bytes: int64(len(tc.data)), SHA256: hex.EncodeToString(sha[:])}
+			seen := false
+			_, err := StreamRegisteredFile(context.Background(), p, seq, seq, testLimits(), []SourceFrame{frame}, func(m xdr.LedgerCloseMeta) error {
+				seen = m.LedgerSequence() == seq
+				return nil
+			})
+			if (err == nil) != tc.good || seen != tc.good {
+				t.Fatalf("unexpected result, visited=%v, error=%v", seen, err)
+			}
+		})
+	}
+}
+
 func TestStreamFileUsesPerLedgerBoundsAndRejectsTrailingData(t *testing.T) {
 	lim := testLimits()
 	ctx := context.Background()

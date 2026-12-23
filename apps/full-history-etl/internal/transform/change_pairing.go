@@ -16,6 +16,7 @@ type normalizedChange struct {
 	ChangeType xdr.LedgerEntryChangeType
 	Pre        *xdr.LedgerEntry
 	Post       *xdr.LedgerEntry
+	checkedKey []byte
 }
 
 func normalizeChanges(raw xdr.LedgerEntryChanges) ([]normalizedChange, error) {
@@ -42,29 +43,32 @@ func normalizeChanges(raw xdr.LedgerEntryChanges) ([]normalizedChange, error) {
 				return nil, fmt.Errorf("%s change is not preceded by state or restored", change.Type.String())
 			}
 			normalized := normalizedChange{Type: pre.Data.Type, ChangeType: change.Type, Pre: &pre}
+			preKey, err := pre.LedgerKey()
+			if err != nil {
+				return nil, err
+			}
+			preBytes, err := preKey.MarshalBinary()
+			if err != nil {
+				return nil, err
+			}
+			normalized.checkedKey = preBytes
+			var nextKey xdr.LedgerKey
 			if change.Type == xdr.LedgerEntryChangeTypeLedgerEntryUpdated {
 				post := change.MustUpdated()
-				if err := validateSameLedgerKey(pre, post); err != nil {
+				nextKey, err = post.LedgerKey()
+				if err != nil {
 					return nil, err
 				}
 				normalized.Post = &post
 			} else {
-				removed := change.MustRemoved()
-				preKey, err := pre.LedgerKey()
-				if err != nil {
-					return nil, err
-				}
-				preBytes, err := preKey.MarshalBinary()
-				if err != nil {
-					return nil, err
-				}
-				removedBytes, err := removed.MarshalBinary()
-				if err != nil {
-					return nil, err
-				}
-				if !bytes.Equal(preBytes, removedBytes) {
-					return nil, fmt.Errorf("removed ledger key does not match preceding state")
-				}
+				nextKey = change.MustRemoved()
+			}
+			nextBytes, err := nextKey.MarshalBinary()
+			if err != nil {
+				return nil, err
+			}
+			if !bytes.Equal(preBytes, nextBytes) {
+				return nil, fmt.Errorf("%s ledger key does not match preceding state", change.Type)
 			}
 			changes = append(changes, normalized)
 		default:
@@ -74,35 +78,16 @@ func normalizeChanges(raw xdr.LedgerEntryChanges) ([]normalizedChange, error) {
 	return changes, nil
 }
 
-func (change normalizedChange) ledgerKey() (xdr.LedgerKey, error) {
-	if change.Pre != nil {
-		return change.Pre.LedgerKey()
+func (change normalizedChange) ledgerKeyXDR() ([]byte, error) {
+	if change.checkedKey != nil {
+		return change.checkedKey, nil
 	}
 	if change.Post == nil {
-		return xdr.LedgerKey{}, fmt.Errorf("normalized change has neither pre nor post entry")
+		return nil, fmt.Errorf("normalized change has no checked key or post entry")
 	}
-	return change.Post.LedgerKey()
-}
-
-func validateSameLedgerKey(pre, post xdr.LedgerEntry) error {
-	preKey, err := pre.LedgerKey()
+	key, err := change.Post.LedgerKey()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	postKey, err := post.LedgerKey()
-	if err != nil {
-		return err
-	}
-	preBytes, err := preKey.MarshalBinary()
-	if err != nil {
-		return err
-	}
-	postBytes, err := postKey.MarshalBinary()
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(preBytes, postBytes) {
-		return fmt.Errorf("updated ledger key does not match preceding state")
-	}
-	return nil
+	return key.MarshalBinary()
 }

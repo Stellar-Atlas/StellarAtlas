@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/Stellar-Atlas/StellarAtlas/apps/full-history-etl/internal/model"
 	"github.com/stellar/go-stellar-sdk/xdr"
+	xdr3 "github.com/stellar/go-xdr/xdr3"
 )
 
 type changeCounts struct {
@@ -162,22 +164,18 @@ func (p *Processor) writeChangeGroup(
 			p.selection == "trustline-state-changes" && change.Type != xdr.LedgerEntryTypeTrustline {
 			continue
 		}
-		key, err := change.ledgerKey()
-		if err != nil {
-			return 0, fmt.Errorf("derive ledger key: %w", err)
-		}
-		keyBytes, err := key.MarshalBinary()
+		keyBytes, err := change.ledgerKeyXDR()
 		if err != nil {
 			return 0, fmt.Errorf("encode ledger key: %w", err)
 		}
 		keyHash := sha256.Sum256(keyBytes)
-		var preEntryBytes, postEntryBytes []byte
+		var preEntryXDR, postEntryXDR string
 		if p.wants("ledger-entry-changes") {
-			preEntryBytes, err = marshalLedgerEntry(change.Pre)
+			preEntryXDR, err = marshalLedgerEntry(change.Pre)
 			if err != nil {
 				return 0, fmt.Errorf("encode pre-change ledger entry: %w", err)
 			}
-			postEntryBytes, err = marshalLedgerEntry(change.Post)
+			postEntryXDR, err = marshalLedgerEntry(change.Post)
 			if err != nil {
 				return 0, fmt.Errorf("encode post-change ledger entry: %w", err)
 			}
@@ -199,9 +197,9 @@ func (p *Processor) writeChangeGroup(
 			LedgerKeySHA256:   hex.EncodeToString(keyHash[:]),
 			LedgerKeyXDR:      string(keyBytes),
 			HasPreEntry:       change.Pre != nil,
-			PreEntryXDR:       string(preEntryBytes),
+			PreEntryXDR:       preEntryXDR,
 			HasPostEntry:      change.Post != nil,
-			PostEntryXDR:      string(postEntryBytes),
+			PostEntryXDR:      postEntryXDR,
 		}
 		if p.wants("ledger-entry-changes") {
 			if err := p.claim("ledger-entry-changes", 1); err != nil {
@@ -220,11 +218,17 @@ func (p *Processor) writeChangeGroup(
 	return int64(len(changes)), nil
 }
 
-func marshalLedgerEntry(entry *xdr.LedgerEntry) ([]byte, error) {
+func marshalLedgerEntry(entry *xdr.LedgerEntry) (string, error) {
 	if entry == nil {
-		return []byte{}, nil
+		return "", nil
 	}
-	return entry.MarshalBinary()
+	// MarshalBinary uses the same SDK encoder and then hands us a byte
+	// slice. The column is a binary string; encode without copying it again.
+	var body strings.Builder
+	if err := entry.EncodeTo(xdr3.NewEncoder(&body)); err != nil {
+		return "", err
+	}
+	return body.String(), nil
 }
 
 func operationContext(index int) changeContext {

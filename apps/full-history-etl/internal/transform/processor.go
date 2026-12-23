@@ -110,11 +110,12 @@ func (p *Processor) processLedger(meta xdr.LedgerCloseMeta) error {
 	if computedHash != header.Hash {
 		return fmt.Errorf("ledger header hash mismatch: declared %s, computed %s", header.Hash.HexString(), computedHash.HexString())
 	}
-	if len(meta.TransactionEnvelopes()) != meta.CountTransactions() {
-		return fmt.Errorf("transaction set count %d does not match result/meta count %d", len(meta.TransactionEnvelopes()), meta.CountTransactions())
+	envelopes := meta.TransactionEnvelopes()
+	if len(envelopes) != meta.CountTransactions() {
+		return fmt.Errorf("transaction set count %d does not match result/meta count %d", len(envelopes), meta.CountTransactions())
 	}
 
-	transactions, err := bindTransactions(meta, p.networkPassphrase)
+	transactions, err := bindTransactions(meta, envelopes, p.networkPassphrase)
 	if err != nil {
 		return err
 	}
