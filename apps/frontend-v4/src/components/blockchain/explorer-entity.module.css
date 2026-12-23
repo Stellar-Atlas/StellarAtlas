@@ -21,7 +21,8 @@
 	flex-wrap: wrap;
 	gap: 0.4rem;
 }
-.navigationPicker { display: none; }
+.navigationPicker,
+.navigation .navigationDirectory { display: none; }
 .navigation a {
 	padding: 0.5rem 0.8rem;
 	border-radius: 0.35rem;
@@ -39,6 +40,11 @@
 }
 @media (max-width: 768px) {
 	.navigationLinks { display: none; }
+	.navigation .navigationDirectory {
+		display: inline-flex;
+		border: 1px solid var(--border);
+		margin-bottom: .4rem;
+	}
 	.navigationPicker {
 		display: block;
 		min-width: 0;
