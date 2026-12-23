@@ -315,7 +315,7 @@ func (c *Client) RecordBatch(ctx context.Context, status BatchStatus) error {
 	payload = append(payload, '\n')
 	query := "INSERT INTO " + quoted(c.database) +
 		"._ingestion_batches SETTINGS async_insert=0 FORMAT JSONEachRow"
-	if _, err := c.execute(ctx, query, nil, payload); err != nil {
+	if err := c.writeBatchStatus(ctx, status, query, payload); err != nil {
 		return fmt.Errorf("record batch status: %w", err)
 	}
 	return nil
@@ -372,18 +372,17 @@ func (c *Client) executeTimed(ctx context.Context, query string, params url.Valu
 	if err != nil {
 		return nil, err
 	}
-	responseConfirmed := false
+	responseSettled := false
 	if settle != nil {
-		// Admission remains outstanding until the entire synchronous response
-		// confirms success. Transport, body, status or server errors are uncertain:
-		// retain the debit and fence further writes in this immutable attempt.
+		// Retain the debit and fence all ambiguity. Only success or a proven
+		// absent first marker after a synchronous refusal settles the request.
 		defer func() {
-			if !responseConfirmed {
+			if !responseSettled {
 				// Survive a fresh File budget: the server may still be executing
 				// an INSERT whose response was lost. Never clear this in-process.
 				c.currentWriteUncertain.Store(true)
 			}
-			settle(responseConfirmed)
+			settle(responseSettled)
 		}()
 	}
 	if timings != nil {
@@ -420,6 +419,15 @@ func (c *Client) executeTimed(ctx context.Context, query string, params url.Valu
 		return nil, fmt.Errorf("ClickHouse response exceeds 32 MiB")
 	}
 	if code := response.Header.Get("X-ClickHouse-Exception-Code"); code != "" && code != "0" {
+		if ctx.Value(firstMarkerKey{}) != nil && explicitMemoryRefusal(response) {
+			if settle == nil && strings.HasPrefix(query, "SELECT ") {
+				return nil, errReadMemoryRefused
+			}
+			if settle != nil && c.reconcileFirstMarker(ctx, query) {
+				responseSettled = true
+				return nil, errStartMarkerAbsent
+			}
+		}
 		return nil, fmt.Errorf("ClickHouse server exception %s", code)
 	}
 	if code := response.Trailer.Get("X-ClickHouse-Exception-Code"); code != "" && code != "0" {
@@ -432,7 +440,7 @@ func (c *Client) executeTimed(ctx context.Context, query string, params url.Valu
 			strings.TrimSpace(string(responseBody)),
 		)
 	}
-	responseConfirmed = true
+	responseSettled = true
 	return responseBody, nil
 }
 
