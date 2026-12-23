@@ -49,12 +49,13 @@ describe('queryHubbleAssetHolders publication', () => {
 			expect(capturedSql).toContain(
 				"tupleElement(argMax(tuple(status, source_sha256), updated_at), 1) = 'complete'"
 			);
-			expect(capturedSql).toContain('AS published FROM snapshot');
-			expect(capturedSql).toContain('throwIf(countIf(NOT published)>0');
-			expect(capturedSql).toContain('AND account_id > {after:String}');
+			expect(capturedSql).toMatch(/AS published\s+FROM snapshot/);
 			expect(capturedSql).toContain(
-				'AND tupleElement(state,9)=false AND tupleElement(state,4)>0'
+				'countIf(NOT published) OVER () AS unpublished_count'
 			);
+			expect(capturedSql).toContain('throwIf(unpublished_count>0');
+			expect(capturedSql).toContain('AND account_id > {after:String}');
+			expect(capturedSql).toContain('AND (NOT deleted AND _latest_balance>0)');
 			expect(capturedParameters).toContainEqual({
 				name: 'row_limit',
 				type: 'UInt32',

@@ -47,20 +47,19 @@ export function holderIndexSql(
 		sort === 'account'
 			? `account_id ${order.toUpperCase()}`
 			: `_latest_balance ${order.toUpperCase()}, account_id ASC`;
-	const liveFilter = includeDeleted ? '' : 'AND tupleElement(state,9)=false';
+	const liveFilter = includeDeleted ? 'true' : 'NOT deleted';
 	const balanceClause =
 		balanceFilter === 'positive'
 			? includeDeleted
-				? 'AND (tupleElement(state,9)=true OR tupleElement(state,4)>0)'
-				: 'AND tupleElement(state,4)>0'
-			: '';
+				? '(deleted OR _latest_balance>0)'
+				: '_latest_balance>0'
+			: 'true';
+	const selected = `(${liveFilter} AND ${balanceClause})`;
+	// Each CTE has one consumer: ClickHouse expands repeated references. Keep
+	// visibility and full-asset totals in one window before applying page filters.
 	return `WITH snapshot AS (
 		SELECT account_id, max(state) AS state FROM ${database}._asset_holder_current
-		WHERE asset_key = {asset_key:String} GROUP BY account_id
-	), valid AS (
-		SELECT *, (${published}) AS published FROM snapshot
-	), health AS (
-		SELECT throwIf(countIf(NOT published)>0, 'Holder index source visibility changed; reconciliation required') AS guard FROM valid
+		WHERE asset_key = {asset_key:String} GROUP BY asset_key, account_id
 	), balances AS (
 		SELECT account_id, tupleElement(state,4) AS _latest_balance,
 			nullIf(tupleElement(state,14),'') AS sponsor,
@@ -68,9 +67,17 @@ export function holderIndexSql(
 			tupleElement(state,9) AS deleted,
 			tupleElement(state,5) AS buying_liabilities, tupleElement(state,6) AS selling_liabilities,
 			toString(tupleElement(state,7)) AS trust_line_limit, tupleElement(state,8) AS flags,
-			tupleElement(state,10) AS last_modified_ledger, tupleElement(state,1) AS ledger_sequence
-		FROM valid CROSS JOIN health WHERE guard=0 ${liveFilter} ${balanceClause}
-	), summarized AS (SELECT *, toString(count() OVER ()) AS indexed_holder_count, sum(_latest_balance) OVER () AS indexed_balance_total FROM balances)
-	SELECT *, _latest_balance AS balance FROM summarized WHERE 1 ${accountPredicate} ${cursorPredicate}
-	ORDER BY ${ordering} LIMIT {row_limit:UInt32} FORMAT JSON`;
+			tupleElement(state,10) AS last_modified_ledger, tupleElement(state,1) AS ledger_sequence,
+			(${published}) AS published
+		FROM snapshot
+	), summarized AS (
+		SELECT *, countIf(NOT published) OVER () AS unpublished_count,
+			toString(countIf(${selected}) OVER ()) AS indexed_holder_count,
+			sumIf(_latest_balance, ${selected}) OVER () AS indexed_balance_total FROM balances
+	)
+	SELECT * EXCEPT (published, unpublished_count), _latest_balance AS balance FROM summarized
+	WHERE throwIf(unpublished_count>0, 'Holder index source visibility changed; reconciliation required')=0
+		AND ${selected} ${accountPredicate} ${cursorPredicate}
+	ORDER BY ${ordering} LIMIT {row_limit:UInt32}
+	SETTINGS optimize_aggregation_in_order=1 FORMAT JSON`;
 }
