@@ -10,8 +10,10 @@ import {
 import { titleCase } from './explorer-entity-config';
 import styles from './explorer-entity.module.css';
 
+const directory = { id: 'address-directory', label: 'Address directory', href: '/explorer/address-directory' };
 const destinations = [
 	{ id: 'transactions', label: 'Transactions', href: '/explorer' },
+	directory,
 	{ id: 'transfers', label: 'Transfers', href: '/explorer/transfers' },
 	...analyticsCollections.map(id => ({ id, label: titleCase(id), href: buildEntityHref(id) })),
 	{ id: 'markets', label: 'Pair reports', href: '/explorer/markets' },
@@ -34,8 +36,9 @@ export function ExplorerEntityNavigation({
 			disclosure.current.open = false;
 		}
 	};
-	const links = (compact: boolean) => destinations.map(({ id, label, href }) => (
-		<Link key={id} href={href} prefetch={compact || id === 'verified-contracts' ? false : undefined}
+	const links = (compact: boolean) => destinations.filter(item => !compact || item !== directory)
+		.map(({ id, label, href }) => (
+		<Link key={id} href={href} prefetch={compact || id === 'verified-contracts' || id === directory.id ? false : undefined}
 			aria-current={current === id ? 'page' : undefined} onClick={compact ? close : undefined}>
 			{label}
 		</Link>
@@ -43,6 +46,10 @@ export function ExplorerEntityNavigation({
 	return (
 		<nav className={styles.navigation} aria-label="Explore blockchain">
 			<div className={styles.navigationLinks}>{links(false)}</div>
+			<Link className={styles.navigationDirectory} href={directory.href} prefetch={false}
+				aria-current={current === directory.id ? 'page' : undefined}>
+				{directory.label}
+			</Link>
 			<details key={current} className={styles.navigationPicker} ref={disclosure}
 				onKeyDown={event => {
 					if (event.key === 'Escape' && disclosure.current?.open) {
