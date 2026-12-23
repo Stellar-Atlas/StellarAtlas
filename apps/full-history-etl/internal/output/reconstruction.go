@@ -24,7 +24,10 @@ func OpenProjection(directory string, maxBytes int64, s Specification) (*Collect
 	if !SupportsProjection(s) || maxBytes <= 0 {
 		return nil, fmt.Errorf("unsupported projection writer or budget")
 	}
-	b := &byteBudget{max: maxBytes}
+	// The Parquet writer appends to an io.Writer. Hash those bytes once here
+	// instead of reopening the output; the materializer independently verifies
+	// the finished file against its registered digest before releasing it.
+	b := &byteBudget{max: maxBytes, digestWrites: true}
 	c := &Collection{}
 	var err error
 	var sink lifecycle
