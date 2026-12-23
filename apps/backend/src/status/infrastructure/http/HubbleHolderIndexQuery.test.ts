@@ -53,7 +53,7 @@ describe('HubbleHolderIndexQuery', () => {
 		expect(sql).toContain("= 'complete'");
 		expect(sql).toContain('ORDER BY _latest_balance DESC, account_id ASC');
 		expect(sql).toContain('GROUP BY asset_key, account_id');
-		expect(sql).toContain('SETTINGS optimize_aggregation_in_order=1');
+		expect(sql).not.toMatch(/\bSETTINGS\b/i);
 		expect(sql.match(/FROM snapshot\b/g)).toHaveLength(1);
 		expect(sql.match(/FROM balances\b/g)).toHaveLength(1);
 		expect(sql).not.toMatch(/\bJOIN\b/);

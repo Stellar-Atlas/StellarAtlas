@@ -23,6 +23,13 @@ function fixture() {
 			const url = new URL(input instanceof Request ? input.url : String(input));
 			requests.push(url);
 			const sql = url.searchParams.get('query') ?? '';
+			if (/\bSETTINGS\b/i.test(sql))
+				return new Response(
+					'Code: 164. Cannot modify settings in readonly mode',
+					{
+						status: 500
+					}
+				);
 			let data: unknown;
 			if (sql.includes('FROM system.columns'))
 				data = [
@@ -76,6 +83,33 @@ function fixture() {
 }
 
 describe('latest-ingested holder REST coverage', () => {
+	it('serves holder results without SQL or HTTP settings overrides for the read-only role', async () => {
+		const f = fixture();
+		const row = {
+			...balance,
+			indexed_holder_count: '1',
+			indexed_balance_total: 42
+		};
+		f.setRows([row]);
+		const response = await request(f.app)
+			.get('/v1/analytics/assets/native/holders?sort=balance&order=desc')
+			.expect(200);
+		expect(response.body.holders).toEqual([row]);
+		expect(response.body.indexedSummary).toEqual({
+			holderCount: '1',
+			balanceTotal: 42
+		});
+		const query = f.requests.find((url) =>
+			url.searchParams.get('query')?.includes('._asset_holder_current')
+		)!;
+		expect(query.searchParams.get('query')).not.toMatch(/\bSETTINGS\b/i);
+		expect([...query.searchParams.keys()].sort()).toEqual([
+			'param_asset_key',
+			'param_row_limit',
+			'query'
+		]);
+	});
+
 	it('preserves the existing non-holder not-found response after the helper extraction', async () => {
 		const app = express();
 		app.get('/ledger', async (_request, response) =>

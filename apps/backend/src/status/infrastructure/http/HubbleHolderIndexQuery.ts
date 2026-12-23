@@ -78,6 +78,5 @@ export function holderIndexSql(
 	SELECT * EXCEPT (published, unpublished_count), _latest_balance AS balance FROM summarized
 	WHERE throwIf(unpublished_count>0, 'Holder index source visibility changed; reconciliation required')=0
 		AND ${selected} ${accountPredicate} ${cursorPredicate}
-	ORDER BY ${ordering} LIMIT {row_limit:UInt32}
-	SETTINGS optimize_aggregation_in_order=1 FORMAT JSON`;
+	ORDER BY ${ordering} LIMIT {row_limit:UInt32} FORMAT JSON`;
 }
