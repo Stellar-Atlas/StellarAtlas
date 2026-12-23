@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -94,19 +95,23 @@ type Sink[T any] struct {
 	path           string
 	file           *os.File
 	writer         *writer.ParquetWriter
+	output         *budgetWriter
 	rows           uint64
 	finished       bool
 }
 
 type byteBudget struct {
-	mu   sync.Mutex
-	max  int64
-	used int64
+	mu           sync.Mutex
+	max          int64
+	used         int64
+	digestWrites bool
 }
 
 type budgetWriter struct {
-	file   *os.File
-	budget *byteBudget
+	file    *os.File
+	budget  *byteBudget
+	digest  hash.Hash
+	written int64
 }
 
 func OpenCollection(directory string, maxBytes int64, startLedger, endLedger uint32, compactLedgerEntryChanges bool) (*Collection, error) {
@@ -171,7 +176,11 @@ func newSink[T any](directory string, budget *byteBudget, specification Specific
 	if err != nil {
 		return nil, fmt.Errorf("create %s output: %w", specification.Dataset, err)
 	}
-	parquetWriter, err := writer.NewParquetWriterFromWriter(&budgetWriter{file: file, budget: budget}, new(T), 1)
+	out := &budgetWriter{file: file, budget: budget}
+	if budget.digestWrites {
+		out.digest = sha256.New()
+	}
+	parquetWriter, err := writer.NewParquetWriterFromWriter(out, new(T), 1)
 	if err != nil {
 		file.Close()
 		return nil, fmt.Errorf("create %s parquet writer: %w", specification.Dataset, err)
@@ -188,6 +197,7 @@ func newSink[T any](directory string, budget *byteBudget, specification Specific
 		path:           path,
 		file:           file,
 		writer:         parquetWriter,
+		output:         out,
 	}, nil
 }
 
@@ -261,9 +271,16 @@ func (s *Sink[T]) descriptor() (Descriptor, error) {
 	if !s.finished {
 		return Descriptor{}, fmt.Errorf("%s output is not finished", s.dataset)
 	}
-	hash, size, err := hashFile(s.path)
-	if err != nil {
-		return Descriptor{}, fmt.Errorf("hash %s output: %w", s.dataset, err)
+	var digest string
+	var size int64
+	if s.output.digest != nil {
+		digest, size = hex.EncodeToString(s.output.digest.Sum(nil)), s.output.written
+	} else {
+		var err error
+		digest, size, err = hashFile(s.path)
+		if err != nil {
+			return Descriptor{}, fmt.Errorf("hash %s output: %w", s.dataset, err)
+		}
 	}
 	return Descriptor{
 		Dataset:        s.dataset,
@@ -272,7 +289,7 @@ func (s *Sink[T]) descriptor() (Descriptor, error) {
 		SchemaVersion:  s.schemaVersion,
 		RecordCount:    s.rows,
 		ByteCount:      size,
-		SHA256:         hash,
+		SHA256:         digest,
 		StorageKey:     s.filename,
 	}, nil
 }
@@ -285,6 +302,13 @@ func (w *budgetWriter) Write(data []byte) (int, error) {
 	}
 	n, err := w.file.Write(data)
 	w.budget.used += int64(n)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+	if w.digest != nil {
+		_, _ = w.digest.Write(data[:n])
+		w.written += int64(n)
+	}
 	return n, err
 }
 
