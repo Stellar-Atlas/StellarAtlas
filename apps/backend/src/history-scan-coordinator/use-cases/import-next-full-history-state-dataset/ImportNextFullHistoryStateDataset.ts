@@ -42,7 +42,9 @@ export interface ImportNextFullHistoryStateDatasetConfig {
 }
 
 export type ColdStateImportSource = (
-	claim: FullHistoryStateImportClaim,
+	claim: Pick<FullHistoryStateImportClaim, 'batchId' | 'startLedger' | 'endLedger' | 'storageKey' | 'sourceSha256' | 'expectedRecordCount'> & {
+		readonly dataset: FullHistoryStateImportClaim['dataset'] | 'ledgers';
+	},
 	signal: AbortSignal
 ) => Promise<{ readonly fd: number; release(): Promise<void> }>;
 

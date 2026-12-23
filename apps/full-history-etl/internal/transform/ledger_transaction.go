@@ -28,8 +28,7 @@ type transactionEvents struct {
 	diagnostic  []xdr.DiagnosticEvent
 }
 
-func bindTransactions(meta xdr.LedgerCloseMeta, passphrase string) ([]ledgerTransaction, error) {
-	envelopes := meta.TransactionEnvelopes()
+func bindTransactions(meta xdr.LedgerCloseMeta, envelopes []xdr.TransactionEnvelope, passphrase string) ([]ledgerTransaction, error) {
 	byHash := make(map[xdr.Hash]xdr.TransactionEnvelope, len(envelopes))
 	for index, envelope := range envelopes {
 		hash, err := network.HashTransactionInEnvelope(envelope, passphrase)

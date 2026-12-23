@@ -2,6 +2,7 @@ package lcmbatch
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -79,6 +80,8 @@ func streamFile(ctx context.Context, path string, start, end uint32, lim Limits,
 	frameReader := bufio.NewReaderSize(nil, 64<<10)
 	var ledgerInput io.Reader = wire
 	frameIndex := 0
+	var singleFrame []byte
+	var singleReader bytes.Reader
 	for i := uint64(0); i < count; i++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -87,6 +90,8 @@ func streamFile(ctx context.Context, path string, start, end uint32, lim Limits,
 		// to THIS ledger, independently of total bytes read across the shard.
 		limit := min(lim.MaxDecodedMemoryBytes, lim.MaxUncompressedBytes)
 		seq := uint64(start) + i
+		var m xdr.LedgerCloseMeta
+		decoded := false
 		if len(frames) > 0 && frameLimit == nil {
 			if frameIndex >= len(frames) {
 				return nil, fmt.Errorf("missing registered source frame")
@@ -101,16 +106,44 @@ func streamFile(ctx context.Context, path string, start, end uint32, lim Limits,
 			binary.BigEndian.PutUint32(hdr[8:], spec.End-spec.Start+1)
 			frameHash = sha256.New()
 			frameHash.Write(hdr[:])
-			frameLimit = &io.LimitedReader{R: wire, N: spec.Bytes - 12}
-			// Hash bounded buffered reads instead of every SDK primitive read.
-			frameReader.Reset(io.TeeReader(frameLimit, frameHash))
-			ledgerInput = frameReader
+			size := spec.Bytes - 12
+			if spec.Start == spec.End && size <= min(limit, 8<<20) {
+				// A registered single-ledger frame has an exact boundary. Verify
+				// its bytes before visiting, then reuse one bounded buffer so the
+				// SDK's small reads don't pass through the streaming wrappers.
+				if int64(cap(singleFrame)) < size {
+					singleFrame = make([]byte, size)
+				}
+				body := singleFrame[:size]
+				if _, err := io.ReadFull(wire, body); err != nil {
+					return nil, fmt.Errorf("read registered XDR frame %d: %w", seq, err)
+				}
+				frameHash.Write(body)
+				if hex.EncodeToString(frameHash.Sum(nil)) != spec.SHA256 {
+					return nil, fmt.Errorf("registered source XDR digest mismatch for %d", seq)
+				}
+				singleReader.Reset(body)
+				n, err := xdr.UnmarshalWithOptions(&singleReader, &m, xdr.DecodeOptions{
+					MaxDepth: maxXDRDepth, MaxInputLen: int(size), MaxMemoryBytes: lim.MaxDecodedMemoryBytes,
+				})
+				if err != nil || int64(n) != size || singleReader.Len() != 0 {
+					return nil, fmt.Errorf("cannot decode exact registered frame %d: %v", seq, err)
+				}
+				frameIndex++
+				decoded = true
+			} else {
+				frameLimit = &io.LimitedReader{R: wire, N: size}
+				// Hash bounded buffered reads instead of every SDK primitive read.
+				frameReader.Reset(io.TeeReader(frameLimit, frameHash))
+				ledgerInput = frameReader
+			}
 		}
-		one := &io.LimitedReader{R: ledgerInput, N: limit}
-		var m xdr.LedgerCloseMeta
-		n, err := xdr.UnmarshalWithOptions(one, &m, xdr.DecodeOptions{MaxDepth: maxXDRDepth, MaxInputLen: int(limit), MaxMemoryBytes: lim.MaxDecodedMemoryBytes})
-		if err != nil || n <= 0 || int64(n) != limit-one.N {
-			return nil, fmt.Errorf("cannot decode bounded ledger %d: %v", uint64(start)+i, err)
+		if !decoded {
+			one := &io.LimitedReader{R: ledgerInput, N: limit}
+			n, err := xdr.UnmarshalWithOptions(one, &m, xdr.DecodeOptions{MaxDepth: maxXDRDepth, MaxInputLen: int(limit), MaxMemoryBytes: lim.MaxDecodedMemoryBytes})
+			if err != nil || n <= 0 || int64(n) != limit-one.N {
+				return nil, fmt.Errorf("cannot decode bounded ledger %d: %v", seq, err)
+			}
 		}
 		if m.V < 0 || m.V > 2 {
 			return nil, fmt.Errorf("unsupported ledger-close metadata version")
@@ -123,7 +156,7 @@ func streamFile(ctx context.Context, path string, start, end uint32, lim Limits,
 			b.FirstPreviousHash = h.Header.PreviousLedgerHash
 		}
 		b.LastLedgerHash = h.Hash
-		if len(frames) > 0 && seq == uint64(frames[frameIndex].End) {
+		if frameLimit != nil && seq == uint64(frames[frameIndex].End) {
 			if frameLimit.N != 0 || frameReader.Buffered() != 0 || hex.EncodeToString(frameHash.Sum(nil)) != frames[frameIndex].SHA256 {
 				return nil, fmt.Errorf("registered source XDR length or digest mismatch for %d-%d", frames[frameIndex].Start, frames[frameIndex].End)
 			}

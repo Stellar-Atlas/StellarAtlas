@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -281,9 +282,11 @@ func validateMaterialization(ctx context.Context, leaf string, original Manifest
 		hash := sha256.New()
 		copyErr := copyWithContext(ctx, hash, file, make([]byte, 64<<10))
 		closeErr := file.Close()
-		if statErr != nil || !st.Mode().IsRegular() || st.Size() != e.ByteCount || copyErr != nil || closeErr != nil ||
-			hex.EncodeToString(hash.Sum(nil)) != e.SHA256 {
-			return fmt.Errorf("reconstructed file digest or size mismatch")
+		if err := errors.Join(copyErr, closeErr); err != nil {
+			return fmt.Errorf("verify reconstructed %s file: %w", d.Dataset, err)
+		}
+		if hex.EncodeToString(hash.Sum(nil)) != e.SHA256 {
+			return fmt.Errorf("reconstructed file digest mismatch")
 		}
 	}
 	return nil
