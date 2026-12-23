@@ -18,6 +18,7 @@ export class GoFullHistoryLedgerExporter {
 	): ReturnType<FullHistoryLedgerExporter['export']> {
 		return this.runExport({
 			args: ['--dataset', 'ledgers', '--input', input.inputPath],
+			inputFd: input.inputFd,
 			consumeOutput: (output) =>
 				consumeFullHistoryLedgerExport(
 					output,

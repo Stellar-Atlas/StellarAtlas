@@ -157,6 +157,7 @@ export class GoFullHistoryLedgerCloseMetaProcessor implements FullHistoryLedgerC
 			);
 			return await verifyGoFullHistoryLedgerCloseMetaPublication({
 				networkName: this.#networkName,
+				recoveredOutput: outputExistedBeforeRun,
 				outputPath,
 				receipt,
 				request,

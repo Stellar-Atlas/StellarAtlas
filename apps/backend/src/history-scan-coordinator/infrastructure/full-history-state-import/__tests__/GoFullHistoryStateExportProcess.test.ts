@@ -1,6 +1,8 @@
 import { open } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { runGoFullHistoryStateExport } from '../GoFullHistoryStateExportProcess.js';
+import { GoFullHistoryLedgerExporter } from '../GoFullHistoryLedgerExporter.js';
+import { fullHistoryLedgerCloseMetaSha256Digest } from '../../../domain/full-history-ledger-close-meta/FullHistoryLedgerCloseMetaBatch.js';
 
 const sourceSha256 = 'e'.repeat(64);
 const header = JSON.stringify({
@@ -16,6 +18,19 @@ const complete = JSON.stringify({
 });
 
 describe('runGoFullHistoryStateExport', () => {
+	it('passes a cold ledger lease to the shared descriptor-aware runner', async () => {
+		const run = jest.fn(async (request) => {
+			expect(request.inputFd).toBe(17);
+			expect(request.args).toEqual(['--dataset', 'ledgers', '--input', '/proc/self/fd/3']);
+			return { recordCount: 0n, sourceSha256 };
+		});
+		const exporter = new GoFullHistoryLedgerExporter('/fixture/export', 5000, run);
+		await expect(exporter.export({ inputFd: 17, inputPath: '/proc/self/fd/3',
+			expectedSourceSha256: fullHistoryLedgerCloseMetaSha256Digest(sourceSha256),
+			consumeRow: async () => {}, signal: new AbortController().signal
+		})).resolves.toEqual({ recordCount: 0n, sourceSha256 });
+	});
+
 	it('hands the child the exact held descriptor, without reopening a shared cache pathname', async () => {
 		const handle = await open(new URL(import.meta.url), 'r');
 		try {

@@ -118,6 +118,37 @@ describeWithBinary('GoFullHistoryLedgerCloseMetaProcessor', () => {
 		expect(await readdir(temporaryInputRoot)).toEqual([]);
 	});
 
+	it.each([false, true])('retries all nine cold projections without retirement rows, compact=%s', async (compact) => {
+		const bytes = await readFile(join(process.cwd(),
+			'apps/full-history-etl/internal/testdata/FCD285FF--53312000.xdr.zstd'));
+		const request = requestFor(bytes);
+		const processor = createProcessor(compact, async () => undefined);
+		const first = await processor.processAndCommit(request, new AbortController().signal);
+		const canonical = first.outputs.find(output => output.dataset === 'ledger-close-meta')!;
+		const outputPath = dirname(join(typedOutputRoot, canonical.storageKey));
+		const manifestStorageKey = posix.join(posix.dirname(canonical.storageKey), 'manifest.json');
+		const manifestBytes = await readFile(join(typedOutputRoot, manifestStorageKey));
+		const manifest = JSON.parse(manifestBytes.toString('utf8')) as Record<string, unknown>;
+		const receipt = parseGoFullHistoryLedgerCloseMetaReceipt({
+			inputMediaType: manifest.inputMediaType, manifestSha256: first.manifestSha256,
+			manifestStorageKey, network: manifest.network, outputs: manifest.outputs,
+			range: manifest.range, sourceObjects: manifest.sourceObjects
+		});
+		const projections = first.outputs.filter(output => output.representation === 'typed-projection');
+		expect(projections).toHaveLength(9);
+		for (const output of projections) await unlink(join(typedOutputRoot, output.storageKey));
+		// A first publication still requires the physical outputs; only a native
+		// retry that verified its original replay can accept their absence.
+		await expect(verifyGoFullHistoryLedgerCloseMetaPublication({
+			networkName: 'pubnet', outputPath, receipt, request, typedOutputRoot
+		})).rejects.toMatchObject({ code: 'ENOENT' });
+		await expect(processor.processAndCommit(request, new AbortController().signal)).resolves.toEqual(first);
+		expect(await readFile(join(typedOutputRoot, manifestStorageKey))).toEqual(manifestBytes);
+		expect(await readdir(outputPath)).toEqual(expect.arrayContaining(['manifest.json', 'ledger-close-meta.xdr.zst']));
+		expect(await readdir(outputPath)).toHaveLength(2);
+		expect(await readdir(temporaryInputRoot)).toEqual([]);
+	});
+
 	it('separates namespace recovery from physical accounting and validates present or mandatory files', async () => {
 		const bytes = await readFile(join(process.cwd(),
 			'apps/full-history-etl/internal/testdata/FCD285FF--53312000.xdr.zstd'));

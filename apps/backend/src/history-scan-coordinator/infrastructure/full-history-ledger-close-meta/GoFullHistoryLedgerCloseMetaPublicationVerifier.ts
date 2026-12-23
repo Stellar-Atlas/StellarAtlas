@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import { constants, open, readdir } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import {
+	COMPACT_LEDGER_ENTRY_CHANGE_SCHEMA_VERSION,
 	FULL_HISTORY_LEDGER_CLOSE_META_SOURCE_DISPOSITION,
+	FULL_HISTORY_LEDGER_CLOSE_META_SCHEMA_VERSIONS,
 	assertFullHistoryLedgerCloseMetaProcessingReceipt,
 	type FullHistoryLedgerCloseMetaProcessingReceipt,
 	type FullHistoryLedgerCloseMetaProcessingRequest
@@ -19,6 +21,7 @@ const maximumPublishedEntries = 64;
 
 interface VerificationRequest {
 	readonly networkName: string;
+	readonly recoveredOutput?: boolean;
 	readonly retirementRecovery?: DerivedOutputRecovery;
 	readonly outputPath: string;
 	readonly receipt: GoFullHistoryLedgerCloseMetaReceipt;
@@ -125,6 +128,7 @@ async function verifyOutputFiles(
 	const expectedFiles = new Set<string>([
 		relative(verification.outputPath, manifestPath)
 	]);
+	let canonicalVerified = false;
 	for (const output of verification.receipt.outputs) {
 		if (verification.retirementRecovery?.outputs.some(item => item.dataset === output.dataset && item.removed)) continue;
 		const pathname = childPath(
@@ -140,12 +144,23 @@ async function verifyOutputFiles(
 		try {
 			identity = await hashRegularFile(pathname, output.byteCount);
 		} catch (error) {
-			if (namespaceRemoved && typeof error === 'object' && error !== null &&
+			// The native recovery has already checked the original writer, schema
+			// and canonical replay. Match its cold-export behavior only on reuse;
+			// first publication and explicitly pending retirement remain strict.
+			const coldProjection = verification.recoveredOutput === true && canonicalVerified &&
+				!recovery?.outputs.some(item => item.dataset === output.dataset) &&
+				output.representation === 'typed-projection' &&
+				(output.schemaVersion === FULL_HISTORY_LEDGER_CLOSE_META_SCHEMA_VERSIONS[output.dataset] ||
+					(output.dataset === 'ledger-entry-changes' && output.schemaVersion === COMPACT_LEDGER_ENTRY_CHANGE_SCHEMA_VERSION));
+			if ((namespaceRemoved || coldProjection) && typeof error === 'object' && error !== null &&
 				'code' in error && error.code === 'ENOENT') continue;
 			throw error;
 		}
 		if (identity.sha256 !== output.sha256) {
 			throw new Error(`Full-history ETL ${output.dataset} hash mismatch`);
+		}
+		if (output.dataset === 'ledger-close-meta' && output.representation === 'lossless-replay') {
+			canonicalVerified = true;
 		}
 		expectedFiles.add(relative(verification.outputPath, pathname));
 	}

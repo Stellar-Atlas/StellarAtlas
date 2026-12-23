@@ -132,7 +132,8 @@ export function composeFullHistoryStateImportWorkers(
 				storageRoot: config.storageRoot,
 				workerId
 			},
-			registerPending
+			registerPending,
+			coldSource
 		);
 		let coverageFirst = index % 2 === 0;
 		return Object.freeze({

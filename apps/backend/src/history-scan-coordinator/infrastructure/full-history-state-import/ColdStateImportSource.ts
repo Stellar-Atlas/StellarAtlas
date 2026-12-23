@@ -95,7 +95,7 @@ export function bindColdStateImport(
 				network,
 				claim.batchId,
 				claim.dataset,
-				'stellar-atlas.full-history.' + claim.dataset + '.v1'
+				'stellar-atlas.full-history.' + claim.dataset + (claim.dataset === 'ledgers' ? '.v2' : '.v1')
 			]
 		);
 		const row = rows[0];

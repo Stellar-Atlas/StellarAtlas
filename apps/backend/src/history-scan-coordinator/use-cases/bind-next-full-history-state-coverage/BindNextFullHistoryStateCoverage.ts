@@ -6,6 +6,7 @@ import type {
 	FullHistoryStateCanonicalCoverageRepository
 } from '../../domain/full-history-state-import/FullHistoryLedgerProjection.js';
 import { verifiedFullHistoryDatasetPath } from '../full-history-dataset/VerifiedFullHistoryDatasetPath.js';
+import type { ColdStateImportSource } from '../import-next-full-history-state-dataset/ImportNextFullHistoryStateDataset.js';
 import {
 	runWithFullHistoryBackfillLease,
 	type FullHistoryBackfillLeaseTerminal
@@ -16,6 +17,7 @@ export interface FullHistoryLedgerExporter {
 		readonly consumeRow: (row: FullHistoryLedgerProjection) => Promise<void>;
 		readonly expectedSourceSha256: FullHistoryLedgerCloseMetaSha256Digest;
 		readonly inputPath: string;
+		readonly inputFd?: number;
 		readonly signal: AbortSignal;
 	}): Promise<{
 		readonly recordCount: bigint;
@@ -37,7 +39,8 @@ export class BindNextFullHistoryStateCoverage {
 		private readonly repository: FullHistoryStateCanonicalCoverageRepository,
 		private readonly exporter: FullHistoryLedgerExporter,
 		private readonly config: BindNextFullHistoryStateCoverageConfig,
-		registerPending?: () => Promise<void>
+		registerPending?: () => Promise<void>,
+		private readonly coldSource?: ColdStateImportSource
 	) {
 		this.registerPending =
 			registerPending ??
@@ -89,12 +92,6 @@ export class BindNextFullHistoryStateCoverage {
 		signal: AbortSignal,
 		terminal: FullHistoryBackfillLeaseTerminal
 	): Promise<FullHistoryStateCanonicalCoverageReceipt> {
-		const inputPath = await verifiedFullHistoryDatasetPath(
-			this.config.storageRoot,
-			claim.storageKey,
-			claim.ledgerSourceSha256,
-			signal
-		);
 		const rows: FullHistoryLedgerProjection[] = [];
 		let nextLedger = claim.startLedger;
 		let observedRows = 0n;
@@ -114,12 +111,7 @@ export class BindNextFullHistoryStateCoverage {
 				await this.repository.storeLedgerRows(claim, rows.splice(0));
 			}
 		};
-		const exportResult = await this.exporter.export({
-			consumeRow,
-			expectedSourceSha256: claim.ledgerSourceSha256,
-			inputPath,
-			signal
-		});
+		const exportResult = await this.exportInput(claim, consumeRow, signal);
 		if (exportResult.sourceSha256 !== claim.ledgerSourceSha256) {
 			throw new Error(
 				'Ledger exporter source digest does not match its manifest'
@@ -135,6 +127,36 @@ export class BindNextFullHistoryStateCoverage {
 			throw new Error('Ledger exporter range does not match its manifest');
 		}
 		return terminal.run(() => this.repository.complete(claim, exportedRows));
+	}
+
+	private async exportInput(
+		claim: FullHistoryStateCanonicalCoverageClaim,
+		consumeRow: (row: FullHistoryLedgerProjection) => Promise<void>,
+		signal: AbortSignal
+	) {
+		let inputPath: string;
+		try {
+			inputPath = await verifiedFullHistoryDatasetPath(this.config.storageRoot,
+				claim.storageKey, claim.ledgerSourceSha256, signal);
+		} catch (error) {
+			if (!this.coldSource || (error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
+			signal.throwIfAborted();
+			const lease = await this.coldSource({
+				batchId: claim.batchId, dataset: 'ledgers', startLedger: claim.startLedger,
+				endLedger: claim.endLedger, storageKey: claim.storageKey,
+				sourceSha256: claim.ledgerSourceSha256, expectedRecordCount: BigInt(claim.expectedLedgerCount)
+			}, signal);
+			try {
+				signal.throwIfAborted();
+				return await this.exporter.export({ consumeRow, signal,
+					expectedSourceSha256: claim.ledgerSourceSha256,
+					inputPath: '/proc/self/fd/3', inputFd: lease.fd });
+			} finally {
+				await lease.release();
+			}
+		}
+		return this.exporter.export({ consumeRow, signal,
+			expectedSourceSha256: claim.ledgerSourceSha256, inputPath });
 	}
 }
 

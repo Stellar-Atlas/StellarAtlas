@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fullHistoryLedgerCloseMetaSha256Digest } from '../../../domain/full-history-ledger-close-meta/FullHistoryLedgerCloseMetaBatch.js';
@@ -53,6 +53,47 @@ describe('BindNextFullHistoryStateCoverage', () => {
 		expect(repository.rows).toEqual([ledgerRow('3')]);
 		expect(repository.completed).toBe(1n);
 		expect(repository.failed).toBeNull();
+	});
+
+	it.each([false, true])('reads a cold ledger through its held descriptor and releases it, invalid order=%s', async (invalidOrder) => {
+		await unlink(join(root, 'ledgers.parquet'));
+		const claim = coverageClaim();
+		const repository = new RecordingCoverageRepository(claim);
+		const release = jest.fn(async () => {});
+		const cold = jest.fn(async () => ({ fd: 17, release }));
+		const useCase = new BindNextFullHistoryStateCoverage(repository, {
+			export: async ({ consumeRow, inputPath, inputFd, expectedSourceSha256 }) => {
+				expect(inputPath).toBe('/proc/self/fd/3');
+				expect(inputFd).toBe(17);
+				expect(expectedSourceSha256).toBe(claim.ledgerSourceSha256);
+				await consumeRow(ledgerRow(invalidOrder ? '4' : '3'));
+				return { recordCount: 1n, sourceSha256: claim.ledgerSourceSha256 };
+			}
+		}, config(root), undefined, cold);
+		const result = useCase.execute(new AbortController().signal);
+		if (invalidOrder) {
+			await expect(result).rejects.toThrow('contiguous');
+			expect(repository.completed).toBeNull();
+		} else {
+			await expect(result).resolves.toEqual(repository.receipt);
+		}
+		expect(cold).toHaveBeenCalledWith(expect.objectContaining({
+			dataset: 'ledgers', sourceSha256: claim.ledgerSourceSha256,
+			expectedRecordCount: 1n, startLedger: claim.startLedger, endLedger: claim.endLedger
+		}), expect.any(AbortSignal));
+		expect(release).toHaveBeenCalledTimes(1);
+	});
+
+	it('refuses a corrupt present ledger without using the cold reader', async () => {
+		await writeFile(join(root, 'ledgers.parquet'), 'corrupt');
+		const claim = coverageClaim();
+		const repository = new RecordingCoverageRepository(claim);
+		const cold = jest.fn();
+		const exporter = { export: jest.fn() };
+		const useCase = new BindNextFullHistoryStateCoverage(repository, exporter, config(root), undefined, cold);
+		await expect(useCase.execute(new AbortController().signal)).rejects.toThrow('digest');
+		expect(cold).not.toHaveBeenCalled();
+		expect(exporter.export).not.toHaveBeenCalled();
 	});
 
 	it('refuses a non-contiguous or overlong export and records retry evidence', async () => {

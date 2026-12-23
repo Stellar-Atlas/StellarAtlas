@@ -95,12 +95,13 @@ describe('ImportNextFullHistoryStateDataset', () => {
 		expect(repository.failed?.message).toContain('digest');
 	});
 
-	it('uses the committed batch and both exact descriptors without a retirement record', async () => {
+	it.each(['account-state-changes', 'ledgers'] as const)('uses committed %s and both exact descriptors without a retirement record', async (dataset) => {
 		const network = Buffer.alloc(32, 21);
 		const canonicalSha256 = 'c'.repeat(64);
 		const claim = {
 			...accountClaim(digest(bytes), 3n),
-			storageKey: 'account-state-changes.parquet'
+			dataset,
+			storageKey: dataset + '.parquet'
 		};
 		const output = {
 			startLedger: String(claim.startLedger),
@@ -121,7 +122,7 @@ describe('ImportNextFullHistoryStateDataset', () => {
 				network,
 				claim.batchId,
 				claim.dataset,
-				'stellar-atlas.full-history.account-state-changes.v1'
+				'stellar-atlas.full-history.' + dataset + (dataset === 'ledgers' ? '.v2' : '.v1')
 			]);
 			return [output];
 		});
