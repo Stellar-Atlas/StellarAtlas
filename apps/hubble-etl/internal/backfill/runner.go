@@ -36,6 +36,7 @@ type Config struct {
 	HistoryStoragePolicy         *clickhouse.HistoricalStoragePolicy
 	CurrentWriteBudgetBytes      uint64
 	CurrentWriteMinimumLedger    uint32
+	CurrentOutage                *catalog.CurrentOutage
 	ReadinessGuard               *WarehouseReadinessGuard
 	Publisher                    *publication.WarehousePublisher
 	OnProgress                   func(Summary)

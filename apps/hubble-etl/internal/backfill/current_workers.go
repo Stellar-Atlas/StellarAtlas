@@ -19,6 +19,7 @@ const currentWindowLedgers uint32 = 4096
 
 type currentWorkerIO struct {
 	recent          func(context.Context) ([]catalog.Batch, error)
+	outage          func(context.Context, uint32) ([]catalog.Batch, error)
 	agedOut         func(context.Context) (uint32, []catalog.Batch, error)
 	history         func(context.Context) ([]catalog.Batch, error)
 	states          func(context.Context, []string) (clickhouse.BatchAdmissionSnapshot, error)
@@ -27,6 +28,7 @@ type currentWorkerIO struct {
 	baselineAdmit   func(context.Context) error
 	ingest          func(context.Context, catalog.Batch) (ingestion.Receipt, error)
 	ingestCurrent   func(context.Context, catalog.Batch) (ingestion.Receipt, error)
+	ingestOutage    func(context.Context, catalog.Batch) (ingestion.Receipt, error)
 	capacity        func(context.Context) error
 	currentCapacity func(context.Context) error
 	historyCapacity func(context.Context) error
@@ -58,7 +60,7 @@ func RunCurrentWorkers(ctx context.Context, config Config, currentGuard *Pressur
 			return config.Client.CheckCurrentPublicationBulkReserve(ctx, policy)
 		}
 	}
-	ingest := func(ctx context.Context, batch catalog.Batch, bounded bool) (ingestion.Receipt, error) {
+	ingest := func(ctx context.Context, batch catalog.Batch, bounded, outage bool) (ingestion.Receipt, error) {
 		path, err := sourcePath(config.StorageRoot, batch.StorageKey)
 		if err != nil {
 			return ingestion.Receipt{}, err
@@ -77,6 +79,11 @@ func RunCurrentWorkers(ctx context.Context, config Config, currentGuard *Pressur
 			request.WriterLimits.MaximumPendingInsertBytes = 0
 			request.CurrentWriteBudgetBytes = config.CurrentWriteBudgetBytes
 			request.CheckCurrentWriteCapacity = func(writeCtx context.Context) error {
+				if outage {
+					// Never park the tip worker on a recovery capacity wait. A
+					// failed admitted batch remains fenced, not re-enqueued.
+					return currentCapacity(writeCtx)
+				}
 				return waitCurrentWriteCapacity(writeCtx, config.Drain, currentCapacity,
 					15*time.Second, currentGuard.Log)
 			}
@@ -104,7 +111,7 @@ func RunCurrentWorkers(ctx context.Context, config Config, currentGuard *Pressur
 			return waitBatchAdmission(ctx, config)
 		},
 		ingest: func(ctx context.Context, batch catalog.Batch) (ingestion.Receipt, error) {
-			return ingest(ctx, batch, false)
+			return ingest(ctx, batch, false, false)
 		},
 		capacity: config.Client.CheckBulkReserve,
 		wait:     func(ctx context.Context) error { return waitReadiness(ctx, 15*time.Second) },
@@ -125,7 +132,18 @@ func RunCurrentWorkers(ctx context.Context, config Config, currentGuard *Pressur
 	if currentCapacity != nil {
 		io.currentCapacity = currentCapacity
 		io.ingestCurrent = func(ctx context.Context, batch catalog.Batch) (ingestion.Receipt, error) {
-			return ingest(ctx, batch, true)
+			return ingest(ctx, batch, true, false)
+		}
+	}
+	if scope := config.CurrentOutage; scope != nil {
+		if currentCapacity == nil || !scope.Valid(max(config.MinimumStartLedger, config.CurrentWriteMinimumLedger)) {
+			return Summary{}, fmt.Errorf("outage requires a bounded current writer and eligible source range")
+		}
+		io.outage = func(ctx context.Context, cursor uint32) ([]catalog.Batch, error) {
+			return catalog.LoadOutage(ctx, config.DatabaseURL, config.NetworkPassphrase, *scope, cursor)
+		}
+		io.ingestOutage = func(ctx context.Context, batch catalog.Batch) (ingestion.Receipt, error) {
+			return ingest(ctx, batch, true, true)
 		}
 	}
 	if config.HistoryStoragePolicy != nil {
@@ -205,7 +223,7 @@ func runCurrentWorkers(ctx context.Context, config Config, io currentWorkerIO) (
 	results := make(chan result, config.WorkerCount)
 	fatal := make(chan error, 1)
 	var workers sync.WaitGroup
-	historySelector := &laneSelection{claims: claims, minimum: config.MinimumStartLedger}
+	historySelector := &laneSelection{claims: claims, minimum: config.MinimumStartLedger, exclude: config.CurrentOutage}
 	for index := 0; index < config.WorkerCount; index++ {
 		current := index == 0
 		baseline := index == 1 && config.BaselineHistoryPressureGuard != nil
@@ -244,7 +262,7 @@ func runCurrentWorkers(ctx context.Context, config Config, io currentWorkerIO) (
 				// No source is selected before a pressure wait. Bound all metadata
 				// reads together so an old selection cannot survive a long wait.
 				selectionCtx, cancel := context.WithTimeout(admissionCtx, 20*time.Second)
-				batch, found, err := selector.next(selectionCtx, io)
+				batch, found, recovery, err := selector.nextAdmission(selectionCtx, io, config)
 				if err == nil {
 					err = selectionCtx.Err()
 				}
@@ -304,6 +322,10 @@ func runCurrentWorkers(ctx context.Context, config Config, io currentWorkerIO) (
 					if io.notice != nil {
 						io.notice(current, "capacity-deferred", err)
 					}
+					if recovery {
+						selector.lastOutageProbe = time.Now()
+						continue // recheck the tip, not the deferred range
+					}
 					if io.wait(admissionCtx) != nil {
 						return
 					}
@@ -313,7 +335,7 @@ func runCurrentWorkers(ctx context.Context, config Config, io currentWorkerIO) (
 					selector.release(batch)
 					return
 				}
-				if hold.blocked() {
+				if hold.blocked() || (recovery && config.HistoryAdmissionHold.blocked()) {
 					selector.release(batch)
 					continue
 				}
@@ -323,11 +345,19 @@ func runCurrentWorkers(ctx context.Context, config Config, io currentWorkerIO) (
 				if current && io.ingestCurrent != nil {
 					importBatch = io.ingestCurrent
 				}
+				if recovery {
+					importBatch = io.ingestOutage
+				}
 				receipt, importErr := importBatch(ctx, batch)
 				if config.ReadinessGuard != nil {
 					config.ReadinessGuard.Invalidate(importErr)
 				}
 				selector.finish(batch)
+				if recovery && importErr != nil {
+					// A marker or data may already be durable. Quarantine this
+					// optional lane for review; never retry it ahead of the tip.
+					selector.outageStopped = true
+				}
 				if importErr != nil && io.notice != nil {
 					io.notice(current, "batch-failed", fmt.Errorf("batch=%s ledgers=%d..%d: %w", batch.ID, batch.StartLedger, batch.EndLedger, importErr))
 				}
