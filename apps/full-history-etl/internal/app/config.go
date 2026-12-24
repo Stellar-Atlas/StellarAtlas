@@ -48,6 +48,7 @@ type Config struct {
 	MaxLedgers                uint64
 	MaxRows                   uint64
 	CompactLedgerEntryChanges bool
+	DigestOnlyProjections     bool
 	CurrentBulkCommitGuard    bool
 }
 
@@ -86,6 +87,7 @@ func ParseConfig(args []string, stderr io.Writer) (Config, error) {
 	flags.Uint64Var(&config.MaxLedgers, "max-ledgers", defaultMaxLedgers, "ledger count limit")
 	flags.Uint64Var(&config.MaxRows, "max-rows", defaultMaxRows, "aggregate output row limit")
 	flags.BoolVar(&config.CompactLedgerEntryChanges, "compact-ledger-entry-changes", false, "write the opt-in ledger-entry-changes v4 projection with bodies in the paired lossless replay")
+	flags.BoolVar(&config.DigestOnlyProjections, "digest-only-projections", false, "keep canonical replay and manifest; hash all Parquet projections without storing them")
 	if err := flags.Parse(args); err != nil {
 		return Config{}, err
 	}

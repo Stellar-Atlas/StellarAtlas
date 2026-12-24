@@ -3,7 +3,7 @@
 This module validates SEP-54 `LedgerCloseMeta` batches and transforms them into
 bounded range artifacts. It does not retain downloaded provider objects.
 
-For each committed range it publishes:
+By default, for each committed range it publishes:
 
 - one `lossless-replay` Zstandard/XDR artifact containing every validated
   `LedgerCloseMeta` record in ledger order;
@@ -25,6 +25,16 @@ Durable batches are immutable. Adjacent batches must link by ledger hash before
 the Postgres watermark can advance. Publication is atomic, source inputs are
 removed on success or failure, and a periodic bounded cleanup removes abandoned
 owned staging directories after crashes.
+
+## Opt-in on-demand projections
+
+With `--digest-only-projections`, new ranges publish only the canonical
+`ledger-close-meta.xdr.zst` and `manifest.json`. The same nine Parquet
+encoders stream into byte counters and SHA-256 digests, including the footer.
+The manifest keeps all original descriptors and storage keys. The aggregate
+byte and row budgets still apply to the complete encoded output. Use only
+with a publication verifier and consumers that support on-demand replay.
+Retries validate the existing output; switching modes does not rewrite it.
 
 ## Opt-in compact ledger-entry changes
 

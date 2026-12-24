@@ -99,7 +99,7 @@ func TestCompactLedgerEntryChangesFromCanonicalReplay(t *testing.T) {
 	if batch.CompressedSHA256 != canonical.SHA256 {
 		t.Fatal("replay did not use the manifest's canonical LCM")
 	}
-	replayOutputs, err := output.OpenCollection(t.TempDir(), compactConfig.MaxOutputBytes, batch.Start, batch.End, false)
+	replayOutputs, err := output.OpenCollection(t.TempDir(), compactConfig.MaxOutputBytes, batch.Start, batch.End, output.CollectionOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

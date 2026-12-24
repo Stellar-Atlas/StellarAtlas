@@ -28,6 +28,7 @@ export interface GoFullHistoryLedgerCloseMetaProcessorOptions {
 	readonly executablePath: string;
 	readonly retirementRecoveryReader?: DerivedOutputRecoveryReader;
 	readonly currentBulkCommitGuard?: true;
+	readonly digestOnlyProjections?: true;
 	readonly compactLedgerEntryChanges?: FullHistoryLedgerEntryCompactSelection;
 	readonly limits: GoFullHistoryLedgerCloseMetaProcessorLimits;
 	readonly maximumConcurrency: number;
@@ -54,6 +55,7 @@ export class GoFullHistoryLedgerCloseMetaProcessor implements FullHistoryLedgerC
 	readonly #executablePath: string;
 	readonly #retirementRecoveryReader: DerivedOutputRecoveryReader | undefined;
 	readonly #currentBulkCommitGuard: boolean;
+	readonly #digestOnlyProjections: boolean;
 	readonly #compactLedgerEntryChanges: FullHistoryLedgerEntryCompactSelection | undefined;
 	readonly #limits: GoFullHistoryLedgerCloseMetaProcessorLimits;
 	readonly #minimumLedgers: number;
@@ -70,6 +72,7 @@ export class GoFullHistoryLedgerCloseMetaProcessor implements FullHistoryLedgerC
 		this.#executablePath = resolve(options.executablePath);
 		this.#retirementRecoveryReader = options.retirementRecoveryReader;
 		this.#currentBulkCommitGuard = options.currentBulkCommitGuard === true;
+		this.#digestOnlyProjections = options.digestOnlyProjections === true;
 		this.#compactLedgerEntryChanges = options.compactLedgerEntryChanges === undefined
 			? undefined : Object.freeze({ ...options.compactLedgerEntryChanges });
 		this.#limits = Object.freeze({ ...options.limits });
@@ -158,6 +161,7 @@ export class GoFullHistoryLedgerCloseMetaProcessor implements FullHistoryLedgerC
 			return await verifyGoFullHistoryLedgerCloseMetaPublication({
 				networkName: this.#networkName,
 				recoveredOutput: outputExistedBeforeRun,
+				digestOnlyProjections: this.#digestOnlyProjections,
 				outputPath,
 				receipt,
 				request,
@@ -204,6 +208,7 @@ export class GoFullHistoryLedgerCloseMetaProcessor implements FullHistoryLedgerC
 		const limits = this.#limits;
 		return [
 			...sourceArguments,
+			...(this.#digestOnlyProjections ? ['--digest-only-projections'] : []),
 			...(compactLedgerEntryChanges ? ['--compact-ledger-entry-changes'] : []),
 			...(this.#currentBulkCommitGuard ? ['--current-bulk-commit-guard'] : []),
 			...(this.#publicationStagingRoot === null

@@ -39,6 +39,13 @@ func TestParseConfigPreservesRepeatedInputOrder(t *testing.T) {
 	if config.CurrentBulkCommitGuard {
 		t.Fatal("current bulk commit guard must default off")
 	}
+	if config.DigestOnlyProjections {
+		t.Fatal("digest-only projections must default off")
+	}
+	cold, err := ParseConfig(append(args, "--digest-only-projections"), io.Discard)
+	if err != nil || !cold.DigestOnlyProjections || cold.CompactLedgerEntryChanges {
+		t.Fatalf("expected independent digest-only opt-in: config=%+v, err=%v", cold, err)
+	}
 	guarded, err := ParseConfig(append(args, "--publication-staging-root", t.TempDir(), "--current-bulk-commit-guard"), io.Discard)
 	if err != nil || !guarded.CurrentBulkCommitGuard {
 		t.Fatalf("expected the native guard flag to opt in: config=%+v, err=%v", guarded, err)

@@ -28,6 +28,7 @@ const maximumCycleLedgers = 65_536;
 const sharedMemoryRoot = '/dev/shm';
 
 export interface FullHistoryLedgerCloseMetaServiceConfig {
+	readonly digestOnlyProjections?: boolean;
 	readonly compactNewPlans?: boolean;
 	readonly compactLedgerEntryChanges?: FullHistoryLedgerEntryCompactSelection;
 	readonly currentCapacityAllowance?: FullHistoryCurrentCapacityAllowance;
@@ -82,6 +83,10 @@ export function parseFullHistoryLedgerCloseMetaServiceConfig(
 	const compactLedgerEntryChanges = parseFullHistoryLedgerEntryCompactSelection(environment);
 	const compactNewPlans = booleanValue(environment.FULL_HISTORY_LEDGER_CLOSE_META_COMPACT_NEW_PLANS,
 		false, 'compact new plans');
+	const digestOnlyProjections = booleanValue(
+		environment.FULL_HISTORY_LEDGER_CLOSE_META_DIGEST_ONLY_PROJECTIONS,
+		false, 'digest-only projections'
+	);
 	const bulkRoot = absolutePath(
 		environment.FULL_HISTORY_BULK_ROOT ?? '/home/observe/stellarbeat-data',
 		'bulk storage root'
@@ -281,6 +286,7 @@ export function parseFullHistoryLedgerCloseMetaServiceConfig(
 	}
 	return Object.freeze({
 		compactNewPlans,
+		digestOnlyProjections,
 		...(compactLedgerEntryChanges === undefined ? {} : { compactLedgerEntryChanges }),
 		...(currentCapacityAllowance === undefined ? {} : { currentCapacityAllowance }),
 		...(currentOnlyCapacity === undefined ? {} : { currentOnlyCapacity: scopedCurrentAttempt === undefined
