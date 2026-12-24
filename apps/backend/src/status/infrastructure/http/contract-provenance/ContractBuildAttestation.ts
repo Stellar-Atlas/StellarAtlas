@@ -38,8 +38,11 @@ export function record(value: unknown): Record<string, unknown> {
 
 export function githubRepository(value: string | null): string | null {
 	if (!value) return null;
+	// Metadata names a candidate, never a fetch target. Match literal prefixes
+	// without URL parsing, decoding or resolving path segments.
+	if (!value.startsWith('github:') && /\.git$/i.test(value)) return null;
 	const match =
-		/^github:([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9_.-]{1,100})$/.exec(
+		/^(?:github:|https:\/\/github\.com\/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})$/.exec(
 			value
 		);
 	if (!match || match[2] === '.' || match[2] === '..') return null;
@@ -63,16 +66,20 @@ function regexEscape(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// This is the only approved reusable signer revision. The certificate must
-// attribute the build to the requested repository and workflow at build time;
-// it does not establish current repository ownership.
-const reusableSigner =
-	'https://github.com/stellar-expert/soroban-build-workflow/.github/workflows/release.yml@refs/heads/main';
-const reusableSignerCommit = 'fbd0e2c5bbcbcd22439c06b5f1da47e2b27672d4';
+// Each reusable SAN has its own required Fulcio build-signer digest.
+const releaseWorkflow =
+	'https://github.com/stellar-expert/soroban-build-workflow/.github/workflows/release.yml@';
+const mainSigner = releaseWorkflow + 'refs/heads/main';
+const reusableSignerRevisions = new Map([
+	[mainSigner, 'fbd0e2c5bbcbcd22439c06b5f1da47e2b27672d4'],
+	[releaseWorkflow + 'refs/tags/v22.8.1', '2ff8e0a5a122981b534bfc76851d26d74905c1cc']
+]);
 const fulcioOid = '1.3.6.1.4.1.57264.1.';
 
 function verifyReusableIdentity(
 	certificate: Record<string, unknown>,
+	signer: string,
+	revision: string,
 	repository: string,
 	caller: string,
 	commit: string,
@@ -84,9 +91,13 @@ function verifyReusableIdentity(
 	const claims = Array.isArray(certificate.oids)
 		? certificate.oids.map(record)
 		: [];
+	// Preserve the existing main workflow's direct self-build behavior. A
+	// tagged self-build must also use that exact tag's approved revision.
+	if (caller === signer && signer !== mainSigner && commit !== revision)
+		throw new Error('Tagged signer source revision does not match pin');
 	const expected = {
-		9: reusableSigner,
-		10: caller === reusableSigner ? commit : reusableSignerCommit,
+		9: signer,
+		10: caller === signer ? commit : revision,
 		12: 'https://github.com/' + repository,
 		13: commit,
 		14: ref,
@@ -204,7 +215,7 @@ export async function verifyContractBuildAttestation(
 		workflow.path +
 		'@' +
 		workflow.ref;
-	const signerIdentities = new Set([identity, reusableSigner]);
+	const signerIdentities = new Set([identity, ...reusableSignerRevisions.keys()]);
 	// Sigstore validates the complete untrusted bundle structure before cryptographic verification.
 	const verified = record(
 		await verifySignature(parsedBundle as Bundle, {
@@ -228,13 +239,18 @@ export async function verifyContractBuildAttestation(
 	let runUrl = typeof run === 'string' && runPattern.test(run) ? run : null;
 	const certificate = record(verified.identity);
 	const verifiedSigner = certificate.subjectAlternativeName;
-	if (verifiedSigner === reusableSigner) {
+	if (typeof verifiedSigner !== 'string')
+		throw new Error('Verified signer does not match build workflow');
+	const revision = reusableSignerRevisions.get(verifiedSigner);
+	if (revision !== undefined) {
 		// The same SAN can also be the signer's own direct release workflow.
 		// Never let a reusable invocation of that workflow pass as a direct build.
 		// A run link is optional. If present, require the certificate to bind it too.
 		if (runUrl !== null && runUrl.length > 256) runUrl = null;
 		verifyReusableIdentity(
 			certificate,
+			verifiedSigner,
+			revision,
 			repository,
 			identity,
 			commit,
