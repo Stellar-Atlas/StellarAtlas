@@ -225,7 +225,8 @@ export const managedMigrations = [
 	ContractVerificationCatalogue1794228000000,
 	AtlasDeveloperAuthentication1794232800000,
 	AtlasDeveloperSubmissions1794744000000,
-	WeeklyEmailGate1795176000000
+	WeeklyEmailGate1795176000000,
+	ContractDiscovery1798140000000
 ] as const;
 import { HistoryArchiveTransientSourceRetryMigration1791072000000 } from '../../../history-scan-coordinator/infrastructure/database/migrations/1791072000000-HistoryArchiveTransientSourceRetryMigration.js';
 import { HistoryArchiveManualRecheckIntentMigration1791088200000 } from '../../../history-scan-coordinator/infrastructure/database/migrations/1791088200000-HistoryArchiveManualRecheckIntentMigration.js';
@@ -243,3 +244,4 @@ import { AtlasVerificationAuthentication1794092000000 } from './migrations/17940
 import { ContractVerificationCatalogue1794228000000 } from './migrations/1794228000000-ContractVerificationCatalogue.js';
 import { AtlasDeveloperAuthentication1794232800000 } from './migrations/1794232800000-AtlasDeveloperAuthentication.js';
 import { AtlasDeveloperSubmissions1794744000000 } from './migrations/1794744000000-AtlasDeveloperSubmissions.js';
+import { ContractDiscovery1798140000000 } from './migrations/1798140000000-ContractDiscovery.js';

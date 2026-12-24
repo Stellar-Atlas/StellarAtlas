@@ -13,6 +13,32 @@ import { ArchiveHealthPill } from '../status-ui';
 import { ArchiveRuntimeStatusPanel } from '../archive-runtime-status-panel';
 
 describe('archive runtime presentation', () => {
+	it.each([0, 32])(
+		'renders %i aggregate workers instead of stale archive activity',
+		(count) => {
+			const { headline, runtime, markup } = renderRuntime({
+				configuredWorkerProcesses: 32,
+				telemetryMode: 'aggregate-only',
+				workers: [],
+				activeWorkers: count,
+				freshWorkers: count,
+				registeredWorkers: count,
+				lastHeartbeatAt: count ? generatedAt : null,
+				missingWorkers: 32 - count,
+				status: count ? 'ok' : 'degraded'
+			});
+			expect(headline).toContain(count ? '32 checks active' : 'Scanner issue');
+			expect(runtime).toContain(
+				count ? '32 active object checks' : 'no active object checks'
+			);
+			expect(runtime).not.toContain('20 active object checks');
+			expect(markup).toContain(`${count} / 32 active (aggregate telemetry)`);
+			expect(markup).toContain(`${count} registered; ${count} fresh`);
+			expect(markup).not.toContain('No recent worker registration');
+			expect(markup).not.toContain('mixed rollout');
+		}
+	);
+
 	it('shows fresh, healthy active checks in green without claiming verified sources', () => {
 		const { headline, runtime } = renderRuntime();
 		expect(headline).toContain('stat-card good');
@@ -73,23 +99,31 @@ describe('archive runtime presentation', () => {
 		expect(runtime).not.toContain('status-pill good');
 	});
 
-	it('keeps absent runtime telemetry unknown rather than healthy', () => {
-		const { headline, runtime } = renderRuntime(
-			{
-				activeWorkers: 0,
-				configuredWorkerProcesses: 0,
-				lastHeartbeatAt: null,
-				registeredWorkers: 0,
-				status: 'unavailable'
-			},
-			false
-		);
-		expect(headline).toContain('Scanner state unknown');
-		expect(headline).not.toContain('stat-card good');
-		expect(runtime).toContain('status-pill neutral');
-		expect(runtime).toContain('telemetry is unavailable');
-		expect(runtime).not.toContain('status-pill good');
-	});
+	it.each([true, false])(
+		'keeps missing workers unknown with archive evidence available: %p',
+		(available) => {
+			const { headline, runtime } = renderRuntime(
+				{
+					activeWorkers: 0,
+					configuredWorkerProcesses: 0,
+					freshWorkers: 0,
+					lastHeartbeatAt: null,
+					registeredWorkers: 0,
+					status: 'unavailable',
+					workers: []
+				},
+				available
+			);
+			expect(headline).toContain('Scanner state unknown');
+			expect(headline).not.toContain('stat-card good');
+			expect(runtime).toContain('status-pill neutral');
+			expect(runtime).toContain('telemetry is unavailable');
+			expect(runtime).toContain('No worker reading');
+			expect(runtime).not.toContain('Scanner issue');
+			expect(runtime).not.toContain('no active object checks');
+			expect(runtime).not.toContain('status-pill good');
+		}
+	);
 
 	it('does not recolor incomplete archive-source evidence as verified', () => {
 		for (const state of ['checking', 'waiting', 'scanner_issue'] as const) {
@@ -185,6 +219,7 @@ function statusProps(): StatusDashboardProps {
 				freshWorkers: 4,
 				missingWorkers: 0,
 				lastHeartbeatAt: generatedAt,
+				legacyAggregate: undefined,
 				registeredWorkers: 4,
 				staleWorkers: 0,
 				status: 'ok'

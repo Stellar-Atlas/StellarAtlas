@@ -1,11 +1,13 @@
 import { mock, type MockProxy } from 'jest-mock-extended';
 import { ok } from 'neverthrow';
+import { historyArchiveWorkerTelemetryLimit } from 'history-scanner-dto';
 import { GetScannerMetrics } from '@history-scan-coordinator/use-cases/GetScannerMetrics.js';
 import type { HistoryArchiveObjectRepository } from '@history-scan-coordinator/domain/history-archive-object/HistoryArchiveObjectRepository.js';
 import type {
 	HistoryArchiveWorkerStatus,
 	HistoryArchiveWorkerStatusRepository
 } from '@history-scan-coordinator/domain/history-archive-worker/HistoryArchiveWorkerStatus.js';
+import { publicSnapshot } from '../CoordinatorSnapshot.js';
 import { GetWorkerStatus } from '../GetWorkerStatus.js';
 
 const now = new Date('2026-07-03T12:00:00.000Z');
@@ -44,6 +46,23 @@ describe('GetWorkerStatus', () => {
 			process.env.HISTORY_OBJECT_WORKER_PROCESSES = originalConfiguredWorkers;
 		}
 		jest.useRealTimers();
+	});
+
+	it('relays only coordinator totals and refuses stale or malformed snapshots', async () => {
+		const result = await useCase.execute();
+		if (result.isErr()) throw result.error;
+		const input = result.value;
+		const safe = publicSnapshot({
+			...input,
+			archiveWorkers: { ...input.archiveWorkers, workers: [{ processId: 'private' }] }
+		});
+		expect(safe.archiveWorkers).toEqual({
+			...input.archiveWorkers, telemetryMode: 'aggregate-only', workers: []
+		});
+		expect(() => publicSnapshot({ ...input, generatedAt: '2001-01-01' })).toThrow();
+		expect(() => publicSnapshot({ ...input, archiveWorkers: {
+			...input.archiveWorkers, freshWorkers: -1
+		} })).toThrow();
 	});
 
 	it.each([
@@ -212,7 +231,7 @@ describe('GetWorkerStatus', () => {
 		const status = (await useCase.execute())._unsafeUnwrap().archiveWorkers;
 
 		expect(workerRepository.findRecent).toHaveBeenCalledWith({
-			limit: 128,
+			limit: historyArchiveWorkerTelemetryLimit,
 			observedAfter: new Date('2026-07-03T11:45:00.000Z'),
 			pruneBefore: new Date('2026-07-02T12:00:00.000Z')
 		});

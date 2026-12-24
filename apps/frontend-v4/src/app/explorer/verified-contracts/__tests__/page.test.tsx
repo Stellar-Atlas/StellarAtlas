@@ -59,6 +59,7 @@ test('renders multiple catalogue results with full evidence identities and no pe
 		expect.objectContaining({ cache: 'no-store' }));
 	expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeUndefined();
 	expect(html).toContain('2 contracts on this page');
+	expect(html).toContain('not every contract on the network');
 	for (const text of [first, second, commit, digest, 'Stellar Mainnet', '2026-11-09 12:00 UTC',
 		'65,366,207', 'Build attested', 'Source reproduction', 'Security audit', 'Not assessed']) {
 		expect(html).toContain(text);
@@ -83,7 +84,11 @@ test('keeps a shared cursor scoped to its filter and lets users start at the fir
 
 test('separates an empty exact-address result, an expired page link and a service outage', async () => {
 	fetchMock.mockResolvedValueOnce(reply());
-	expect(await render({ q: first.toLowerCase() })).toContain('No recorded attestations match this search');
+	const missing = await render({ q: first.toLowerCase() });
+	expect(missing).toContain('No recorded attestations match this search');
+	expect(missing).toContain('href="/explorer/contracts/' + first + '?return_to=%2Fexplorer%2Fverified-contracts%3Fq%3D' + first + '#build-provenance"');
+	expect(missing).toContain('Check build');
+	expect(missing).not.toContain('Build attested');
 	expect(fetchMock.mock.calls[0]?.[0]).toBe('https://atlas.invalid/v1/contracts/catalogue?q=' + first);
 	fetchMock.mockResolvedValueOnce(new Response(null, { status: 400 }));
 	expect(await render({ q: 'example', cursor: 'old' })).toContain('This page link is no longer valid for the search');
@@ -92,6 +97,14 @@ test('separates an empty exact-address result, an expired page link and a servic
 	expect(outage).toContain('catalogue is unavailable');
 	expect(outage).not.toContain('No build attestations are recorded');
 	expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+test('never offers a Mainnet check for a repository search or another network', async () => {
+	fetchMock.mockResolvedValueOnce(reply());
+	expect(await render({ q: 'example/build' })).not.toContain('#build-provenance');
+	fetchMock.mockResolvedValueOnce(reply([], null, 'Test SDF Network ; September 2015'));
+	expect(await render({ q: first })).not.toContain('#build-provenance');
+	expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 test('rejects malformed local controls before fetch and rejects unsupported success claims from the server', async () => {

@@ -196,15 +196,17 @@ function sanitizeArchiveSummary(value: unknown): Record<string, unknown> {
 			'partialArchiveCheckpoints',
 			'totalArchiveCheckpoints'
 		]),
-		sources: array(source.sources).map((entry) =>
-			pick(entry, [
+		sources: array(source.sources).map((entry) => {
+			const fields = pick(entry, [
 				'activeObjectChecks',
 				'archiveEvidenceFailures',
 				'archiveUrl',
 				'archiveUrlIdentity',
 				'currentLedger',
+				'durableVerifiedCheckpointProofs',
 				'latestCheckpointLedger',
 				'latestDiscoveredCheckpointLedger',
+				'listingGapCount',
 				'mismatchCheckpointProofs',
 				'notEvaluableCheckpointProofs',
 				'objectCompleteCheckpointProofs',
@@ -219,8 +221,19 @@ function sanitizeArchiveSummary(value: unknown): Record<string, unknown> {
 				'totalCheckpointProofs',
 				'unclassifiedFailures',
 				'verifiedCheckpointProofs'
-			])
-		)
+			]);
+			const coverage = record(entry).scanCoverage;
+			if (coverage !== undefined) {
+				fields.scanCoverage = pick(coverage, [
+					'checkedCheckpointPositions',
+					'listingCoveredCheckpointPositions',
+					'scannedCheckpointPositions',
+					'status',
+					'updatedAt'
+				]);
+			}
+			return fields;
+		})
 	};
 }
 

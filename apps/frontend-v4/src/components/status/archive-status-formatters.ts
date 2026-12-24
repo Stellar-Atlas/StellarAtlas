@@ -21,18 +21,30 @@ export function formatSourceIntegrity(source: ArchiveSource): string {
 	return 'No confirmed mismatch';
 }
 
+export function hasRemoteCheckIssue(source: ArchiveSource): boolean {
+	return (
+		source.archiveEvidenceFailures > 0 ||
+		(source.rootObjectStatus === 'failed' &&
+			(source.rootFailureChannel === 'archive_evidence' ||
+				source.rootFailureChannel === 'archive_availability'))
+	);
+}
+
 export function formatRemoteAvailability(source: ArchiveSource): string {
 	if (source.archiveEvidenceFailures > 0) {
-		return `${formatInteger(source.archiveEvidenceFailures)} file checks awaiting retry`;
+		return `${formatInteger(source.archiveEvidenceFailures)} unresolved file checks`;
 	}
-	if (
-		source.rootObjectStatus === 'failed' &&
-		source.rootFailureChannel === 'archive_evidence'
-	) {
-		return 'Root file check awaiting retry';
+	if (hasRemoteCheckIssue(source)) return 'Root file check unresolved';
+	if (source.rootObjectStatus === 'failed') {
+		return source.rootFailureChannel === 'scanner_issue'
+			? 'Not determined by scanner'
+			: 'Availability unknown';
 	}
+	if (source.rootObjectStatus === 'pending') return 'Root check queued';
+	if (source.rootObjectStatus === 'scanning') return 'Root check in progress';
 	if (source.stateStatus === 'unreachable')
-		return 'Source currently unreachable';
+		return 'Unreachable at last observation';
+	if (source.unclassifiedFailures > 0) return 'Unclassified checks recorded';
 	return 'No unresolved remote checks';
 }
 
@@ -42,23 +54,22 @@ export function formatCheckpointCoverage(source: ArchiveSource): string {
 }
 
 export function formatSourceState(source: ArchiveSource): string {
-	if (
-		source.rootObjectStatus === 'failed' &&
-		source.rootFailureChannel === 'archive_evidence'
-	) {
-		return 'State captured previously; latest root check awaiting retry';
-	}
-	if (
-		source.rootObjectStatus === 'failed' &&
-		source.rootFailureChannel === 'scanner_issue'
-	) {
-		return 'State captured previously; latest root check had a scanner issue';
+	if (source.rootObjectStatus === 'failed') {
+		if (source.rootFailureChannel === 'scanner_issue')
+			return 'Scanner issue during root check';
+		if (source.rootFailureChannel === 'archive_availability')
+			return 'Root availability check failed';
+		if (source.rootFailureChannel === 'archive_evidence')
+			return 'Root file check failed';
+		return 'Root check failed; cause unknown';
 	}
 	if (source.rootObjectStatus === 'verified')
 		return 'Latest root state verified';
 	if (source.rootObjectStatus === 'scanning')
 		return 'Checking latest root state';
 	if (source.rootObjectStatus === 'pending') return 'Latest root check queued';
+	if (source.stateStatus === 'invalid')
+		return 'Invalid state at last observation';
 	return source.stateStatus === 'available'
 		? 'State captured; root check not queued'
 		: 'No current root state captured';

@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { coordinatorSnapshot } from './CoordinatorSnapshot.js';
 import { availableParallelism } from 'node:os';
 import { inject, injectable } from 'inversify';
 import { err, ok, Result } from 'neverthrow';
@@ -37,7 +38,7 @@ export interface ArchiveWorkerStatusDTO {
 	readonly startupGraceActive: boolean;
 	readonly startupGraceMs: number;
 	readonly staleWorkers: number;
-	readonly telemetryMode: 'per-worker';
+	readonly telemetryMode: 'per-worker' | 'aggregate-only';
 	readonly totalTakenJobs: number;
 	readonly staleJobAgeMs: number;
 	readonly workers: readonly ArchiveWorkerRowDTO[];
@@ -103,6 +104,9 @@ export class GetWorkerStatus {
 		);
 
 		try {
+			if (process.env.PUBLIC_STATUS_FROM_LOCAL_COORDINATOR === '1') {
+				return ok(await coordinatorSnapshot());
+			}
 			const [queueSnapshot, workerRows, scannerMetricsResult] =
 				await Promise.all([
 					this.objectRepository.getWorkerSnapshot(staleCutoff),

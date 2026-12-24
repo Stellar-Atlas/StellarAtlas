@@ -14,7 +14,8 @@ import { StatusPill } from './status-ui';
 import {
 	createWorkerSlots,
 	archiveWorkerPageSize,
-	formatArchiveWorkerCapacity
+	formatArchiveWorkerCapacity,
+	hasWorkerTelemetry
 } from './archive-worker-table-model';
 import {
 	getStatusTablePage,
@@ -28,15 +29,11 @@ export function ArchiveWorkerStatusTable({
 }): React.JSX.Element {
 	const [page, setPage] = useState(0);
 	const archive = workers.archiveWorkers;
-	const unavailable =
-		archive.status === 'unavailable' &&
-		archive.workers.length === 0 &&
-		archive.configuredWorkerProcesses === 0;
+	const unavailable = !hasWorkerTelemetry(archive);
 	const aggregateOnly = archive.telemetryMode === 'aggregate-only';
-	const allWorkerSlots = createWorkerSlots(
-		archive.workers,
-		archive.configuredWorkerProcesses
-	);
+	const allWorkerSlots = aggregateOnly
+		? []
+		: createWorkerSlots(archive.workers, archive.configuredWorkerProcesses);
 	const workerPage = getStatusTablePage(
 		allWorkerSlots,
 		page,
@@ -67,7 +64,10 @@ export function ArchiveWorkerStatusTable({
 						</span>
 					) : null}
 				</div>
-				<StatusPill status={archive.status} />
+				<StatusPill
+					status={archive.status}
+					tone={unavailable ? 'neutral' : undefined}
+				/>
 			</div>
 			<div className="responsive-table status-worker-table-wrap">
 				<table className="status-worker-table">
@@ -99,7 +99,7 @@ export function ArchiveWorkerStatusTable({
 									{unavailable
 										? 'Worker registrations have not loaded.'
 										: aggregateOnly
-											? 'Per-worker telemetry is unavailable during mixed rollout.'
+											? 'Only totals are reported. Individual worker details are unavailable.'
 											: 'No recent worker registrations.'}
 								</td>
 							</tr>

@@ -14944,7 +14944,7 @@
 					},
 					"telemetryMode": {
 						"type": "string",
-						"enum": ["per-worker"]
+						"enum": ["per-worker", "aggregate-only"]
 					},
 					"totalTakenJobs": { "type": "integer", "minimum": 0 },
 					"workers": {

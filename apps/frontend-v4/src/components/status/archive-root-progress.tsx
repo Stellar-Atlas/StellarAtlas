@@ -3,16 +3,19 @@
 import type { PublicHistoryArchiveStatusSummary } from '@api/types';
 import { formatInteger } from '@format/formatters';
 import { formatArchiveSourceLabel } from './archive-status-formatters';
-import { getStatusTablePage, StatusTablePagination } from './status-table-pagination';
+import {
+	getStatusTablePage,
+	StatusTablePagination
+} from './status-table-pagination';
 import { useState } from 'react';
 
 type ArchiveSource = PublicHistoryArchiveStatusSummary['sources'][number];
 
 export function getArchiveRootProgress(source: ArchiveSource): {
 	readonly expected: number;
-	readonly verified: number;
-	readonly scanned: number;
-	readonly scanStatus: 'reconciling' | 'complete';
+	readonly verified: number | null;
+	readonly scanned: number | null;
+	readonly scanStatus: 'reconciling' | 'complete' | null;
 } {
 	const knownLedgers = [
 		source.currentLedger,
@@ -26,9 +29,9 @@ export function getArchiveRootProgress(source: ArchiveSource): {
 			latestKnownLedger === null || latestKnownLedger < 63
 				? 0
 				: Math.floor((latestKnownLedger + 1) / 64),
-		verified: source.durableVerifiedCheckpointProofs,
-		scanned: source.scanCoverage?.scannedCheckpointPositions ?? 0,
-		scanStatus: source.scanCoverage?.status ?? 'reconciling'
+		verified: source.durableVerifiedCheckpointProofs ?? null,
+		scanned: source.scanCoverage?.scannedCheckpointPositions ?? null,
+		scanStatus: source.scanCoverage?.status ?? null
 	};
 }
 
@@ -53,42 +56,47 @@ export function ArchiveRootProgressTable({
 					</thead>
 					<tbody>
 						{currentPage.rows.length === 0 ? (
-							<tr><td colSpan={4}>No archive roots captured.</td></tr>
-						) : currentPage.rows.map((source) => {
-							const progress = getArchiveRootProgress(source);
-							const maximum = Math.max(1, progress.expected);
-							return (
-								<tr key={source.archiveUrlIdentity}>
-									<th scope="row">{formatArchiveSourceLabel(source.archiveUrl)}</th>
-									<td>
-										<progress
-										aria-label={`Durable verified checkpoint evidence for ${source.archiveUrl}`}
-											max={maximum}
-											value={Math.min(progress.verified, maximum)}
-										/>
-										<span>
-											{formatInteger(progress.verified)} / {formatInteger(progress.expected)} durable verified
-										</span>
-									</td>
-									<td>
-										<progress
-										aria-label={`Scanned checkpoint positions for ${source.archiveUrl}`}
-											max={maximum}
-											value={Math.min(progress.scanned, maximum)}
-										/>
-										<span>
-											{formatInteger(progress.scanned)} / {formatInteger(progress.expected)} scanned
-											{progress.scanStatus === 'reconciling' ? ' · reconciling' : ''}
-										</span>
-									</td>
-									<td>
-										{formatInteger(source.activeObjectChecks)} active ·{' '}
-											{formatInteger(source.pendingCheckpointProofs)} waiting ·{' '}
-											{formatInteger(source.notEvaluableCheckpointProofs)} incomplete
+							<tr>
+								<td colSpan={4}>No archive roots captured.</td>
+							</tr>
+						) : (
+							currentPage.rows.map((source) => {
+								const progress = getArchiveRootProgress(source);
+								return (
+									<tr key={source.archiveUrlIdentity}>
+										<th scope="row">
+											{formatArchiveSourceLabel(source.archiveUrl)}
+										</th>
+										<td data-label="Durable verified evidence">
+											<ProgressMeasure
+												label={`Durable verified checkpoint evidence for ${source.archiveUrl}`}
+												count={progress.verified}
+												expected={progress.expected}
+												unit="durable verified"
+											/>
 										</td>
-								</tr>
-							);
-						})}
+										<td data-label="Scanned positions">
+											<ProgressMeasure
+												label={`Scanned checkpoint positions for ${source.archiveUrl}`}
+												count={progress.scanned}
+												expected={progress.expected}
+												unit={
+													progress.scanStatus === 'reconciling'
+														? 'scanned · reconciling'
+														: 'scanned'
+												}
+											/>
+										</td>
+										<td data-label="Current checks">
+											{formatInteger(source.activeObjectChecks)} active ·{' '}
+											{formatInteger(source.pendingCheckpointProofs)} waiting ·{' '}
+											{formatInteger(source.notEvaluableCheckpointProofs)}{' '}
+											incomplete
+										</td>
+									</tr>
+								);
+							})
+						)}
 					</tbody>
 				</table>
 			</div>
@@ -100,5 +108,33 @@ export function ArchiveRootProgressTable({
 				totalRows={sources.length}
 			/>
 		</div>
+	);
+}
+
+function ProgressMeasure({
+	count,
+	expected,
+	label,
+	unit
+}: {
+	readonly count: number | null;
+	readonly expected: number;
+	readonly label: string;
+	readonly unit: string;
+}): React.JSX.Element {
+	if (count === null) return <span>Unavailable</span>;
+	if (expected === 0 || count > expected)
+		return (
+			<span>
+				{formatInteger(count)} {unit} · total unknown
+			</span>
+		);
+	return (
+		<>
+			<progress aria-label={label} max={expected} value={count} />
+			<span>
+				{formatInteger(count)} / {formatInteger(expected)} {unit}
+			</span>
+		</>
 	);
 }

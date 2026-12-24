@@ -9,6 +9,16 @@ export type ArchiveWorkerSlot = {
 };
 const MAX_ARCHIVE_WORKER_SLOTS = historyArchiveWorkerTelemetryLimit;
 
+export function hasWorkerTelemetry(
+	archive: PublicWorkerStatus['archiveWorkers']
+): boolean {
+	return (
+		archive.status !== 'unavailable' ||
+		archive.configuredWorkerProcesses > 0 ||
+		archive.workers.length > 0
+	);
+}
+
 export function createWorkerSlots(
 	workers: readonly ArchiveWorkerStatusRowDTO[],
 	configuredWorkerProcesses: number
@@ -38,8 +48,11 @@ export function formatArchiveWorkerCapacity(
 	const slots =
 		formatInteger(archive.configuredWorkerProcesses) +
 		' configured worker slots';
-	if (archive.telemetryMode === 'aggregate-only')
-		return slots + '; process count unavailable';
+	if (archive.telemetryMode === 'aggregate-only') {
+		if (archive.legacyAggregate)
+			return slots + '; registration counts not reported';
+		return `${slots}; ${formatInteger(archive.registeredWorkers)} registered; ${formatInteger(archive.freshWorkers)} fresh; ${formatInteger(archive.idleWorkers)} idle; ${formatInteger(archive.staleWorkers)} stale; ${formatInteger(archive.missingWorkers)} missing`;
+	}
 	const processCount = new Set(
 		archive.workers.map((worker) => worker.processId)
 	).size;

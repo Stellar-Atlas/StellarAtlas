@@ -22,7 +22,10 @@ import {
 import { StatusArchiveEvidenceTables } from './archive-status-tables';
 import { getArchiveDownloadActivity } from './archive-download-activity';
 import { platformMonitoringStatus } from './status-dashboard-health';
-import { formatArchiveWorkerCapacity } from './archive-worker-table-model';
+import {
+	formatArchiveWorkerCapacity,
+	hasWorkerTelemetry
+} from './archive-worker-table-model';
 import { ArchiveWorkerStatusTable } from './archive-worker-status-table';
 import { resolveArchiveRuntimeActivity } from './archive-runtime-activity';
 import { ArchiveRuntimeStatusPanel } from './archive-runtime-status-panel';
@@ -78,10 +81,8 @@ export function StatusDashboard({
 		archiveObjectsAvailable,
 		archiveSummary
 	);
-	const archiveTelemetryAvailable =
-		archiveEvidenceAvailable ||
-		workers.archiveWorkers.status !== 'unavailable' ||
-		workers.archiveWorkers.configuredWorkerProcesses > 0;
+	// A saved archive observation is not a signal from the worker pool.
+	const archiveTelemetryAvailable = hasWorkerTelemetry(workers.archiveWorkers);
 	const archiveRuntimeActivity = resolveArchiveRuntimeActivity(
 		archiveObjectActivity,
 		workers.archiveWorkers
@@ -207,7 +208,11 @@ export function StatusDashboard({
 				</section>
 
 				<ArchiveRuntimeStatusPanel
-					checkedAt={formatDateTime(workers.generatedAt)}
+					checkedAt={
+						archiveTelemetryAvailable
+							? formatDateTime(workers.generatedAt)
+							: 'No worker reading'
+					}
 					detail={archiveVerifierDetail}
 					state={archiveScannerHealth}
 					value={archiveRuntimeHeadline}

@@ -53,6 +53,7 @@ const maxCatalogueWrites = 2;
 
 export class ContractProvenanceService {
 	private catalogueWrites = 0;
+	private discoveryResumeAt = 0;
 	private readonly cache = new Map<
 		string,
 		{ expires: number; value: ContractProvenance }
@@ -70,6 +71,20 @@ export class ContractProvenanceService {
 	) {}
 
 	async get(contractId: string): Promise<ContractProvenance> {
+		return this.check(contractId, false);
+	}
+
+	get discoveryDelayMs(): number {
+		return Math.max(0, this.discoveryResumeAt - Date.now());
+	}
+
+	// The scheduler awaits storage separately so it never checkpoints a dropped write.
+	async checkForDiscovery(contractId: string): Promise<ContractProvenance> {
+		if (!this.observe || this.discoveryDelayMs > 0) throw new ProvenanceBusy();
+		return this.check(contractId, true);
+	}
+
+	private async check(contractId: string, discovery: boolean): Promise<ContractProvenance> {
 		if (!StrKey.isValidContract(contractId))
 			throw new Error('Invalid contract address');
 		if (!this.rpc && !this.scopedRpc)
@@ -78,7 +93,8 @@ export class ContractProvenanceService {
 		if (existing && existing.expires > Date.now()) return existing.value;
 		const pending = this.pending.get(contractId);
 		if (pending) return pending;
-		if (this.pending.size >= 2)
+		// Always leave a slot for interactive checks.
+		if (this.pending.size >= (discovery ? 1 : 2))
 			throw new ProvenanceBusy('Build verification is busy');
 		const job = this.load(contractId)
 			.then(({ value, freshUntil }) => {
@@ -89,7 +105,7 @@ export class ContractProvenanceService {
 						'Scoped provenance RPC evidence expired'
 					);
 				this.remember(this.cache, contractId, value, expires);
-				this.recordCatalogueObservation(value);
+				if (!discovery) this.recordCatalogueObservation(value);
 				return value;
 			})
 			.finally(() => this.pending.delete(contractId));
@@ -238,6 +254,16 @@ export class ContractProvenanceService {
 					record: null
 				};
 		} catch (error) {
+			if (error instanceof ProvenanceHttpError && error.status !== 404) {
+				const retry = error.retryAfter?.trim() ?? '';
+				const now = Date.now();
+				const until = /^\d+$/.test(retry)
+					? now + Number(retry) * 1000 : Date.parse(retry);
+				this.discoveryResumeAt = Math.max(
+					this.discoveryResumeAt, now + 3_600_000,
+					Number.isFinite(until) ? Math.min(until, now + 86_400_000) : 0
+				);
+			}
 			value = {
 				status:
 					error instanceof ProvenanceHttpError && error.status === 404

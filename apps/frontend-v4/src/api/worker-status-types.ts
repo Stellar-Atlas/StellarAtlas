@@ -66,6 +66,8 @@ export interface WorkerStatusDTO {
 		readonly freshWorkers: number;
 		readonly idleWorkers: number;
 		readonly lastHeartbeatAt: string | null;
+		/** Only set by the legacy decoder, where registration counts are inferred. */
+		readonly legacyAggregate?: true;
 		readonly missingWorkers: number;
 		readonly queueActiveWorkers: number;
 		readonly queueStaleWorkers: number;

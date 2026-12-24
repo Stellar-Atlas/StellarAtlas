@@ -67,7 +67,7 @@ const statusLevels = new Set<PublicStatusLevel>([
 const archiveWorkerSlotCount = historyArchiveWorkerSlotLimit;
 const archiveWorkerTelemetryLimit = historyArchiveWorkerTelemetryLimit;
 
-const perWorkerNumericFields = [
+const workerNumericFields = [
 	'activeWorkers',
 	'configuredWorkerProcesses',
 	'freshWorkers',
@@ -96,8 +96,8 @@ export function parseWorkerStatusDTO(value: unknown): WorkerStatusDTO | null {
 	const community = parseCommunity(value.communityScanners);
 	if (community === null || !isRecord(value.archiveWorkers)) return null;
 
-	const archive = hasPerWorkerFields(value.archiveWorkers)
-		? parsePerWorkerArchive(value.archiveWorkers)
+	const archive = hasWorkerTelemetryFields(value.archiveWorkers)
+		? parseWorkerTelemetry(value.archiveWorkers)
 		: parseLegacyArchive(value.archiveWorkers);
 	if (archive === null) return null;
 
@@ -109,7 +109,7 @@ export function parseWorkerStatusDTO(value: unknown): WorkerStatusDTO | null {
 	};
 }
 
-function hasPerWorkerFields(value: Record<string, unknown>): boolean {
+function hasWorkerTelemetryFields(value: Record<string, unknown>): boolean {
 	return (
 		Object.hasOwn(value, 'workers') ||
 		Object.hasOwn(value, 'freshWorkers') ||
@@ -117,10 +117,12 @@ function hasPerWorkerFields(value: Record<string, unknown>): boolean {
 	);
 }
 
-function parsePerWorkerArchive(
+function parseWorkerTelemetry(
 	value: Record<string, unknown>
 ): WorkerStatusDTO['archiveWorkers'] | null {
-	const numbers = readNumbers(value, perWorkerNumericFields);
+	const numbers = readNumbers(value, workerNumericFields);
+	const mode =
+		value.telemetryMode === undefined ? 'per-worker' : value.telemetryMode;
 	if (
 		numbers === null ||
 		!isStatus(value.status) ||
@@ -128,7 +130,8 @@ function parsePerWorkerArchive(
 		!isNullableDateTime(value.lastHeartbeatAt) ||
 		!Array.isArray(value.workers) ||
 		value.workers.length > archiveWorkerTelemetryLimit ||
-		(value.telemetryMode !== undefined && value.telemetryMode !== 'per-worker')
+		(mode !== 'per-worker' && mode !== 'aggregate-only') ||
+		(mode === 'aggregate-only' && value.workers.length !== 0)
 	) {
 		return null;
 	}
@@ -146,7 +149,7 @@ function parsePerWorkerArchive(
 		lastHeartbeatAt: value.lastHeartbeatAt,
 		startupGraceActive: value.startupGraceActive,
 		status: value.status,
-		telemetryMode: 'per-worker',
+		telemetryMode: mode,
 		workers
 	};
 }
@@ -166,6 +169,7 @@ function parseLegacyArchive(
 		freshWorkers: activeWorkers,
 		idleWorkers: 0,
 		lastHeartbeatAt: null,
+		legacyAggregate: true,
 		missingWorkers: Math.max(configuredWorkerProcesses - activeWorkers, 0),
 		queueActiveWorkers: activeWorkers,
 		queueStaleWorkers: staleWorkers,
