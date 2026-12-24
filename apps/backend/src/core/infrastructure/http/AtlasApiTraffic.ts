@@ -1,5 +1,5 @@
 import type { RequestHandler } from 'express';
-import type { AtlasApiEventSender } from './AtlasApiEventSender.js';
+import { horizonLabel, rpcLabel, type AtlasApiEventSender } from './AtlasApiEventSender.js';
 
 interface Route {
 	readonly literal: Map<string, Route>;
@@ -72,6 +72,7 @@ export function createAtlasApiTraffic(
 ): AtlasApiTraffic {
 	const root = routeTree(document);
 	const counts = new Map<string, Partial<Record<Outcome, number>>>();
+	const proxyUsage = new Map<string, number>();
 	const websocket = new Map<SocketPath, Record<Handshake, number>>();
 	let deferredFlushes = 0;
 	let previousDelivery: string | undefined;
@@ -82,20 +83,37 @@ export function createAtlasApiTraffic(
 		// Attach before reading the path or invoking any downstream middleware.
 		let route = 'INVALID_PATH';
 		let method = 'OTHER';
+		let proxy: '/rpc' | '/horizon/' | undefined;
+		let resource: string | undefined;
 		response.once('close', () => {
 			const bucket = counts.get(route) ?? {};
 			const key = response.writableFinished ? outcome(response.statusCode) : 'aborted';
 			bucket[key] = (bucket[key] ?? 0) + 1;
 			counts.set(route, bucket);
-			events?.record(route, key, method);
+			// The parser runs after this observer. Only inspect the method on the RPC mount.
+			const detail = proxy === '/rpc' && method === 'POST' ? rpcLabel(request.body) : resource;
+			if (proxy && detail) {
+				const label = method + ' ' + proxy + ' ' + detail;
+				proxyUsage.set(label, (proxyUsage.get(label) ?? 0) + 1);
+			}
+			// Keep the journal's OpenAPI allowlist intact. Annotate the one existing CE event.
+			events?.record(proxy ? method + ' ' + proxy : route, key, method, detail);
 		});
 		try {
 			if (methods.includes(request.method.toLowerCase())) method = request.method.toUpperCase();
 			const path = request.path;
 			if (path.length <= 2048 && path.startsWith('/')) {
 				const parts = segments(path);
-				if (parts.length <= 16) route = methods.includes(request.method.toLowerCase())
-					? match(root, parts, request.method) ?? 'UNMATCHED_ROUTE' : 'UNSUPPORTED_METHOD';
+				if (parts.length <= 16) {
+					route = method !== 'OTHER'
+						? match(root, parts, method) ?? 'UNMATCHED_ROUTE' : 'UNSUPPORTED_METHOD';
+					const mount = parts[0]?.toLowerCase();
+					if (method !== 'OTHER' && mount === 'rpc') proxy = '/rpc';
+					if (method !== 'OTHER' && mount === 'horizon') {
+						proxy = '/horizon/';
+						resource = horizonLabel(parts[1] ?? '');
+					}
+				}
 			}
 		} catch { /* Observation must not turn an invalid URL into an application error. */ }
 		next();
@@ -117,12 +135,14 @@ export function createAtlasApiTraffic(
 		const line = JSON.stringify({
 			type: 'atlas_public_api_traffic_v1', from, to, deferredFlushes,
 			httpScope: 'all_express_requests',
+			...(proxyUsage.size ? { proxyUsage: Object.fromEntries(proxyUsage) } : {}),
 			...(delivery ? { plausibleDelivery: { semantics: 'process_cumulative', ...delivery } } : {}),
 			http: Object.fromEntries(counts), websocket: Object.fromEntries(websocket)
 		});
 		try { output.write(line + '\n'); }
 		catch { deferredFlushes++; return; }
 		counts.clear();
+		proxyUsage.clear();
 		websocket.clear();
 		deferredFlushes = 0;
 		previousDelivery = deliveryState;

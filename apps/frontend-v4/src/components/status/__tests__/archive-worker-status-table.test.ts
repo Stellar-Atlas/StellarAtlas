@@ -65,6 +65,7 @@ describe('ArchiveWorkerStatusTable', () => {
 						activeWorkers: 20,
 						configuredWorkerProcesses: 24,
 						freshWorkers: 20,
+						legacyAggregate: true,
 						registeredWorkers: 20,
 						telemetryMode: 'aggregate-only',
 						workers: []
@@ -75,8 +76,9 @@ describe('ArchiveWorkerStatusTable', () => {
 
 		expect(markup).toContain('20 / 24 active (aggregate telemetry)');
 		expect(markup).toContain(
-			'Per-worker telemetry is unavailable during mixed rollout.'
+			'Only totals are reported. Individual worker details are unavailable.'
 		);
+		expect(markup).not.toContain('20 registered');
 		expect(markup).not.toContain('0 / 24 fresh');
 	});
 

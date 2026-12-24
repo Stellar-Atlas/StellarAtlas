@@ -212,33 +212,46 @@ function validateCoverage(value: unknown): boolean {
 	);
 }
 
-const validateArchiveSource = matches({
-	activeObjectChecks: nonNegativeInteger,
-	archiveEvidenceFailures: nonNegativeInteger,
-	archiveUrl: nonEmptyString,
-	archiveUrlIdentity: nonEmptyString,
-	currentLedger: nullable(nonNegativeInteger),
-	latestCheckpointLedger: nullable(nonNegativeInteger),
-	latestDiscoveredCheckpointLedger: nullable(nonNegativeInteger),
-	mismatchCheckpointProofs: nonNegativeInteger,
-	notEvaluableCheckpointProofs: nonNegativeInteger,
-	objectCompleteCheckpointProofs: nonNegativeInteger,
-	observedAt: dateTime,
-	pendingCheckpointProofs: nonNegativeInteger,
-	rootObjectStatus: nullable(
-		oneOf('pending', 'scanning', 'verified', 'failed')
-	),
-	rootFailureChannel: nullable(
-		oneOf('archive_evidence', 'archive_availability', 'scanner_issue')
-	),
-	scannerIssueFailures: nonNegativeInteger,
-	source: oneOf('backfill', 'history-scanner', 'network-scan'),
-	stateStatus: oneOf('available', 'invalid', 'unreachable'),
-	stateUrl: nonEmptyString,
-	totalCheckpointProofs: nonNegativeInteger,
-	unclassifiedFailures: nonNegativeInteger,
-	verifiedCheckpointProofs: nonNegativeInteger
-});
+const validateArchiveSource = matches(
+	{
+		activeObjectChecks: nonNegativeInteger,
+		archiveEvidenceFailures: nonNegativeInteger,
+		archiveUrl: nonEmptyString,
+		archiveUrlIdentity: nonEmptyString,
+		currentLedger: nullable(nonNegativeInteger),
+		latestCheckpointLedger: nullable(nonNegativeInteger),
+		latestDiscoveredCheckpointLedger: nullable(nonNegativeInteger),
+		mismatchCheckpointProofs: nonNegativeInteger,
+		notEvaluableCheckpointProofs: nonNegativeInteger,
+		objectCompleteCheckpointProofs: nonNegativeInteger,
+		observedAt: dateTime,
+		pendingCheckpointProofs: nonNegativeInteger,
+		rootObjectStatus: nullable(
+			oneOf('pending', 'scanning', 'verified', 'failed')
+		),
+		rootFailureChannel: nullable(
+			oneOf('archive_evidence', 'archive_availability', 'scanner_issue')
+		),
+		scannerIssueFailures: nonNegativeInteger,
+		source: oneOf('backfill', 'history-scanner', 'network-scan'),
+		stateStatus: oneOf('available', 'invalid', 'unreachable'),
+		stateUrl: nonEmptyString,
+		totalCheckpointProofs: nonNegativeInteger,
+		unclassifiedFailures: nonNegativeInteger,
+		verifiedCheckpointProofs: nonNegativeInteger
+	},
+	{
+		durableVerifiedCheckpointProofs: nonNegativeInteger,
+		listingGapCount: nonNegativeInteger,
+		scanCoverage: matches({
+			checkedCheckpointPositions: nonNegativeInteger,
+			listingCoveredCheckpointPositions: nonNegativeInteger,
+			scannedCheckpointPositions: nonNegativeInteger,
+			status: oneOf('reconciling', 'complete'),
+			updatedAt: nullable(dateTime)
+		})
+	}
+);
 
 function validateArchiveEvents(value: unknown): boolean {
 	return matches({

@@ -16,6 +16,7 @@ import type { DirectoryReader } from '../directory/DirectoryReader.js';
 import { directoryRoutePrefix, directoryRouter } from './DirectoryRouter.js';
 import { contractCatalogueRouter } from './contract-provenance/ContractCatalogueRouter.js';
 import { ContractCatalogueStore } from './contract-provenance/ContractCatalogueStore.js';
+import { startContractDiscovery } from './contract-provenance/ContractDiscoveryJob.js';
 import { createContractProvenanceService } from './contract-provenance/ContractProvenanceRouter.js';
 import type { ContractProvenanceService } from './contract-provenance/ContractProvenanceService.js';
 
@@ -39,6 +40,15 @@ export function mountPublicDataRoutes(app: Express, config: PublicDataRouteConfi
 		observe: contractCatalogue?.observe.bind(contractCatalogue)
 	});
 	app.use('/v1', contractCatalogueRouter(config.networkPassphrase, contractCatalogue));
+	if (contractCatalogue && config.backgroundTasksEnabled === true &&
+		process.env.STELLAR_ATLAS_CONTRACT_DISCOVERY_ENABLED === '1') {
+		startContractDiscovery({
+			manager: config.manager, warehouse: config.warehouse,
+			network: config.networkPassphrase,
+			scopedRpc: process.env.STELLAR_PROVENANCE_RPC_URL !== undefined,
+			catalogue: contractCatalogue, verifier: contractProvenance
+		});
+	}
 	if (config.directory)
 		app.use(directoryRoutePrefix, directoryRouter(config.directory));
 	app.use('/v1/analytics', hubbleWarehouseRouter({ warehouse: config.warehouse }));

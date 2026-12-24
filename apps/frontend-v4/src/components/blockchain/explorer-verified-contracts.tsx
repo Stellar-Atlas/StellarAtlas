@@ -11,6 +11,7 @@ import {
 } from '@api/verified-contract-catalogue';
 import { publicNetworkPassphrase } from '@api/explorer-current-account-snapshot';
 import { withExplorerReturnTo } from '@api/explorer-return-context';
+import { isContractAccount } from '@domain/classic-account';
 import { LocalDateTime } from '../local-date-time';
 import styles from './explorer-verified-contracts.module.css';
 import entity from './explorer-entity.module.css';
@@ -90,13 +91,16 @@ function VerifiedContractRows({ catalogue, query }: {
 	const firstPage = verifiedContractsHref({ ...query, cursor: null });
 	const mainnet = catalogue.networkPassphrase === publicNetworkPassphrase;
 	const { items, nextCursor } = catalogue;
+	const unchecked = mainnet && !items.length && !query.cursor && isContractAccount(query.q)
+		? withExplorerReturnTo('/explorer/contracts/' + query.q, origin) + '#build-provenance'
+		: null;
 	return (
 		<section className={entity.panel} aria-labelledby="verified-contract-results">
 			<header className={styles.resultsHead}>
 				<h2 id="verified-contract-results">Catalogue results</h2>
 				<span className={styles.network}>{contractCatalogueNetwork(catalogue.networkPassphrase)}</span>
 			</header>
-			<p className={entity.muted}>Recorded checks only. A contract can change after it was checked; an attestation does not prove ownership or safety.</p>
+			<p className={entity.muted}>This catalogue lists build attestations recorded after individual checks, not every contract on the network. A contract can change after a check. An attestation does not prove ownership or safety.</p>
 			{!mainnet && <p className={entity.muted}>Contract and ledger detail links are available for Mainnet records only.</p>}
 			{items.length ? (
 				<>
@@ -108,6 +112,9 @@ function VerifiedContractRows({ catalogue, query }: {
 			) : (
 				<p role="status">{query.cursor ? 'No records remain on this page.' : query.q
 					? 'No recorded attestations match this search.' : 'No build attestations are recorded for this network yet.'}</p>
+			)}
+			{unchecked && (
+				<p><a href={unchecked}>Open this contract</a> and select <strong>Check build</strong> to look for a published attestation.</p>
 			)}
 			{(query.cursor || nextCursor) && (
 				<nav aria-label="Verified contract pages" className={styles.pagination}>

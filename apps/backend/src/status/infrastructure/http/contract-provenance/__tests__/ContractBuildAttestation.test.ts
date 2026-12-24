@@ -111,7 +111,20 @@ describe('contract build provenance binding', () => {
 	});
 	it('allows only fixed GitHub repository identities, never arbitrary metadata URLs', () => {
 		expect(githubRepository('github:example/contract')).toBe(repository);
+		expect(githubRepository('example/contract')).toBe(repository);
+		expect(githubRepository('https://github.com/example/contract')).toBe(repository);
+		expect(githubRepository('Example-Team/Contract_v2.1')).toBe('Example-Team/Contract_v2.1');
 		for (const input of [
+			null, '', ' example/contract', 'example/contract\n', 'example/..',
+			'example/contract.git', 'https://github.com/example/contract.GIT',
+			'example/contract#ref', 'example/contract?ref=x', 'example/contract/',
+			'https://github.com/example/contract/tree/main', 'https://github.com/example/./contract',
+			'https://github.com/example/%2e%2e', 'https://github.com/example/contract?ref=x',
+			'https://github.com.evil.test/example/contract', 'https://github.com@evil.test/example/contract',
+			'https://user@github.com/example/contract', 'https://github.com:443/example/contract',
+			'http://github.com/example/contract', 'https://gitlab.com/example/contract',
+			'github:https://github.com/example/contract', 'a'.repeat(40) + '/repo',
+			'owner/' + 'b'.repeat(101),
 			'https://evil.test',
 			'github:example/../secret',
 			'github:user/repo?x=1',
@@ -126,6 +139,9 @@ describe('authenticated reusable release workflow binding', () => {
 	const signerRepo = 'stellar-expert/soroban-build-workflow';
 	const signerRef = 'refs/heads/main';
 	const signer = workflowIdentity(signerRepo, signerRef);
+	const taggedRef = 'refs/tags/v22.8.1';
+	const tagged = workflowIdentity(signerRepo, taggedRef);
+	const taggedCommit = '2ff8e0a5a122981b534bfc76851d26d74905c1cc';
 	const callerClaims = (
 		repo: string,
 		workflowRef = ref,
@@ -172,8 +188,39 @@ describe('authenticated reusable release workflow binding', () => {
 		});
 		const allowed = new RegExp(options.certificateIdentityURI);
 		expect(allowed.test(signer)).toBe(true);
+		expect(allowed.test(tagged)).toBe(true);
+		expect(allowed.test(tagged + '0')).toBe(false);
+		expect(allowed.test(tagged.replace('v22.8.1', 'v22x8x1'))).toBe(false);
 		expect(allowed.test(workflowIdentity(caller))).toBe(true);
 		expect(allowed.test(signer + '-spoof')).toBe(false);
+	});
+
+	it('binds only the exact tagged signer to its own digest and caller run', async () => {
+		const run = 'https://github.com/' + caller + '/actions/runs/123/attempts/1';
+		const input = bundle(hash, caller, ref, run);
+		const fields = { ...claims, 9: tagged, 10: taggedCommit, 21: run };
+		await expect(verifyContractBuildAttestation(input, caller, hash, signature(tagged, fields)))
+			.resolves.toMatchObject({ repository: caller, commit, runUrl: run });
+		for (const [san, attributes, claim] of [
+			[tagged, { ...fields, 9: signer }, 9],
+			[tagged, { ...fields, 10: claims[10]! }, 10],
+			[signer, { ...fields, 9: signer }, 10],
+			[tagged, { ...fields, 21: run + '0' }, 21]
+		] as const) {
+			await expect(verifyContractBuildAttestation(input, caller, hash, signature(san, attributes)))
+				.rejects.toThrow('required claim ' + claim);
+		}
+		await expect(verifyContractBuildAttestation(input, caller, hash, signature(tagged + '0', fields)))
+			.rejects.toThrow('signer');
+	});
+
+	it('never falls through to direct verification for either reusable SAN', async () => {
+		for (const workflowRef of [signerRef, taggedRef]) {
+			await expect(verifyContractBuildAttestation(
+				bundle(hash, signerRepo, workflowRef), signerRepo, hash,
+				signature(workflowIdentity(signerRepo, workflowRef), {})
+			)).rejects.toThrow();
+		}
 	});
 
 	it('verifies a second caller with its own workflow path and branch claims', async () => {

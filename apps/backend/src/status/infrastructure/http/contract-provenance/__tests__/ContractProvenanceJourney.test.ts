@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { StrKey } from '@stellar/stellar-sdk';
 import type { Request, Response } from 'express';
 import { projectCatalogueItem } from '../ContractCatalogue.js';
+import { discoverContracts, emptyDiscovery } from '../ContractDiscovery.js';
 import type { ContractProvenance } from '../ContractProvenanceService.js';
 
 // Synthetic trust/RPC/transport inputs exercise existing binding code, not real
@@ -168,6 +169,45 @@ beforeEach(() => {
 		.mockResolvedValue({ attestations: [{ bundle: bundle() }] });
 });
 describe('synthetic registered provenance journey', () => {
+	it('checks every discovered instance but verifies a shared build once, with awaited admission', async () => {
+		const second = StrKey.encodeContract(new Uint8Array(32).fill(8));
+		const read = jest.fn(async (_id: string) => ({
+			ledger: 150, modifiedLedger: 100, executable: 'wasm' as const,
+			wasmSha256: hash, wasm, freshUntil: Date.now() + 30_000
+		}));
+		const observe = jest.fn(async (_value: ContractProvenance) => undefined);
+		const service = new ContractProvenanceService(undefined, 'synthetic network', { read }, observe);
+		const result = await discoverContracts(emptyDiscovery, {
+			network: 'synthetic network', load: async () => [contractId, second, second],
+			verifier: service, catalogue: { observe }
+		});
+		expect(result.accepted).toBe(2);
+		expect(read).toHaveBeenCalledTimes(2);
+		expect(fetchGithubAttestations).toHaveBeenCalledTimes(1);
+		expect(verify).toHaveBeenCalledTimes(1);
+		expect(observe.mock.calls.map(([evidence]) => evidence.contractId)).toEqual([contractId, second]);
+	});
+
+	it('respects provider Retry-After across builds without an automatic catalogue write', async () => {
+		const { ProvenanceHttpError } = await import('../BoundedProvenanceJson.js');
+		fetchGithubAttestations.mockRejectedValueOnce(Object.assign(
+			new ProvenanceHttpError(429, 'http', 'limited'), { status: 429, retryAfter: '7200' }
+		));
+		const observe = jest.fn(async (_value: ContractProvenance) => undefined);
+		const service = new ContractProvenanceService(undefined, 'synthetic network', {
+			read: async () => ({
+				ledger: 150, modifiedLedger: 100, executable: 'wasm' as const,
+				wasmSha256: hash, wasm, freshUntil: Date.now() + 30_000
+			})
+		}, observe);
+		const result = await discoverContracts(emptyDiscovery, {
+			network: 'synthetic network', load: async () => [contractId],
+			verifier: service, catalogue: { observe }
+		});
+		expect(result.delayMs).toBeGreaterThan(7_190_000);
+		expect(result.state.queue).toEqual([contractId]);
+		expect(observe).not.toHaveBeenCalled();
+	});
 	it('preserves native verification without projecting configured network text as evidence', async () => {
 		const result = await invoke(contractId);
 		expect(result.status).toBe(200);

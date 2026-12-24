@@ -3,6 +3,64 @@ import { parseStatusLiveMessage } from '../status-live-stream';
 import { parseWorkerStatusDTO } from '../worker-status-parser';
 
 describe('worker status parsing', () => {
+	it.each([0, 32])(
+		'retains complete aggregate counts (%i registered) in HTTP and live updates',
+		(count) => {
+			const status = createWorkerStatus();
+			const archiveWorkers = {
+				...status.archiveWorkers,
+				telemetryMode: 'aggregate-only',
+				workers: [],
+				configuredWorkerProcesses: 32,
+				activeWorkers: count,
+				registeredWorkers: count,
+				freshWorkers: count,
+				missingWorkers: 32 - count,
+				queueActiveWorkers: 0,
+				totalTakenJobs: count,
+				lastHeartbeatAt: count ? status.generatedAt : null,
+				status: count ? 'ok' : 'degraded'
+			};
+			const workers = {
+				...status,
+				archiveWorkers: { ...archiveWorkers, internalRegistryPath: '/private' }
+			};
+			expect(parseWorkerStatusDTO(workers)?.archiveWorkers).toEqual(
+				archiveWorkers
+			);
+			const message = parseStatusLiveMessage({
+				type: 'status-patch',
+				payload: { generatedAt: status.generatedAt, workers }
+			});
+			expect(message?.type).toBe('status-patch');
+			if (message?.type === 'status-patch')
+				expect(message.payload.workers?.archiveWorkers).toEqual(archiveWorkers);
+		}
+	);
+
+	it('rejects aggregate rows, missing counts, invalid counts and unknown modes', () => {
+		const status = createWorkerStatus();
+		for (const override of [
+			{ workers: status.archiveWorkers.workers },
+			{ workers: undefined },
+			{ registeredWorkers: undefined },
+			{ registeredWorkers: -1 },
+			{ telemetryMode: 'unknown' }
+		]) {
+			expect(
+				parseWorkerStatusDTO({
+					...status,
+					archiveWorkers: {
+						...status.archiveWorkers,
+						telemetryMode: 'aggregate-only',
+						workers: [],
+						...override
+					}
+				})
+			).toBeNull();
+		}
+	});
+
 	it('accepts the typed aggregate and per-worker contract', () => {
 		const parsed = parseWorkerStatusDTO(createWorkerStatus());
 
@@ -92,6 +150,7 @@ describe('worker status parsing', () => {
 		expect(parsed?.archiveWorkers).toMatchObject({
 			activeWorkers: 20,
 			freshWorkers: 20,
+			legacyAggregate: true,
 			registeredWorkers: 20,
 			telemetryMode: 'aggregate-only'
 		});

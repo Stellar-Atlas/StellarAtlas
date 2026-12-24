@@ -7,9 +7,40 @@ const site = 'api.stellaratlas.io';
 const routePattern = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (\/[\w{}./-]{0,180})$/;
 const fallbackLabels = new Set(['UNMATCHED_ROUTE', 'UNSUPPORTED_METHOD', 'INVALID_PATH']);
 const methods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
+const rpcMethods = new Set([
+	'getNetwork', 'getHealth', 'getLatestLedger', 'getVersionInfo', 'getFeeStats', 'getTransaction',
+	'getLedgerEntries', 'getLedgers', 'getTransactions', 'getEvents', 'queryEvents',
+	'simulateTransaction', 'sendTransaction'
+]);
+const horizonResources = new Set([
+	'accounts', 'assets', 'claimable_balances', 'effects', 'fee_stats', 'health', 'ledgers',
+	'liquidity_pools', 'offers', 'operations', 'order_book', 'paths', 'payments', 'trade_aggregations',
+	'trades', 'transactions', 'transactions_async'
+]);
+
+function rpcMethod(value: unknown): string {
+	if (!value || typeof value !== 'object' || !('jsonrpc' in value) || value.jsonrpc !== '2.0' ||
+		!('method' in value) || typeof value.method !== 'string') return 'INVALID';
+	return rpcMethods.has(value.method) ? value.method : 'OTHER';
+}
+
+// The HTTP event counts envelopes, not batch members. Never retain params, ids or arbitrary names.
+export function rpcLabel(body: unknown): string {
+	if (!Array.isArray(body)) return rpcMethod(body);
+	if (!body.length) return 'INVALID';
+	if (body.length > 128) return 'LARGE_BATCH';
+	return body.some(item => rpcMethod(item) === 'sendTransaction') ? 'BATCH_WITH_SUBMISSION' : 'BATCH';
+}
+
+export function horizonLabel(resource: string): string {
+	return !resource ? 'ROOT' : horizonResources.has(resource) ? resource : 'OTHER';
+}
+
+const rpcLabels = new Set([...rpcMethods, 'INVALID', 'OTHER', 'BATCH', 'BATCH_WITH_SUBMISSION', 'LARGE_BATCH']);
+const horizonLabels = new Set([...horizonResources, 'ROOT', 'OTHER']);
 
 export interface AtlasApiEventSender {
-	record(route: string, outcome: AtlasApiOutcome, method?: string): void;
+	record(route: string, outcome: AtlasApiOutcome, method?: string, detail?: string): void;
 	snapshot(): Readonly<Record<string, number>>;
 	close(): Promise<void>;
 }
@@ -98,20 +129,25 @@ export function createAtlasApiEventSender(
 		setImmediate(pump);
 	}
 
+	function enqueue(props: Record<string, string>): void {
+		if (!accepting || size >= capacity) { counts.overloaded++; return; }
+		queue[tail] = { queuedAt: performance.now(), body: JSON.stringify({
+			name: 'API request', domain: site, url: 'https://' + site + '/requests', interactive: false, props
+		}) };
+		tail = (tail + 1) % capacity;
+		size++;
+		counts.enqueued++;
+		schedule();
+	}
+
 	return {
-		record(route, outcome, method): void {
-			if (!accepting || size >= capacity) { counts.overloaded++; return; }
+		record(route, outcome, method, detail): void {
 			const match = routePattern.exec(route);
 			const label = match?.[2] ?? (fallbackLabels.has(route) ? route : 'UNMATCHED_ROUTE');
-			queue[tail] = { queuedAt: performance.now(), body: JSON.stringify({
-				name: 'API request', domain: site, url: 'https://' + site + '/requests', interactive: false,
-				props: { route: label, method: match?.[1] ?? (method && methods.has(method) ? method : 'OTHER'),
-					outcome, scope: 'origin_http' }
-			}) };
-			tail = (tail + 1) % capacity;
-			size++;
-			counts.enqueued++;
-			schedule();
+			enqueue({ route: label, method: match?.[1] ?? (method && methods.has(method) ? method : 'OTHER'),
+				outcome, scope: 'origin_http',
+				...(label === '/rpc' && detail && rpcLabels.has(detail) ? { rpc_method: detail } : {}),
+				...(label === '/horizon/' && detail && horizonLabels.has(detail) ? { horizon_resource: detail } : {}) });
 		},
 		snapshot: () => ({ ...counts, pending: size, active: active.size }),
 		close(): Promise<void> {

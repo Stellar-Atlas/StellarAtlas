@@ -26,6 +26,7 @@ import {
 
 import {
 	hasIntegrityMismatch,
+	hasRemoteCheckIssue,
 	formatSourceIntegrity,
 	formatRemoteAvailability,
 	formatCheckpointCoverage,
@@ -132,11 +133,12 @@ function RecentFailureEvidence({
 	return (
 		<div className="archive-priority-block">
 			<div className="archive-table-caption">
-				<strong>Recent unresolved file checks</strong>
+				<strong>Recent failed check attempts</strong>
 				<span>
-					{formatInteger(remoteFailures)} remote retries,{' '}
-					{formatInteger(scannerIssues)} scanner issues; showing{' '}
-					{formatInteger(failurePage.rows.length)} of{' '}
+					{formatInteger(remoteFailures)} remote checks,{' '}
+					{formatInteger(scannerIssues)} scanner issues,{' '}
+					{formatInteger(failedEvents.length - remoteFailures - scannerIssues)}{' '}
+					unclassified; showing {formatInteger(failurePage.rows.length)} of{' '}
 					{formatInteger(failedEvents.length)}
 				</span>
 			</div>
@@ -184,7 +186,7 @@ function FailureEventRow({
 			<td data-label="Check type">
 				<ArchiveHealthPill
 					state={state}
-					text={state === 'remote_retry' ? 'Remote retry' : undefined}
+					text={state === 'remote_retry' ? 'Remote check' : undefined}
 				/>
 			</td>
 			<td data-label="Archive source">
@@ -210,9 +212,7 @@ function ArchiveSourcesDetail({
 	const sourcesWithCoverage = sources.filter(
 		(source) => source.verifiedCheckpointProofs > 0
 	).length;
-	const sourcesAwaitingRetry = sources.filter(
-		(source) => source.archiveEvidenceFailures > 0
-	).length;
+	const remoteIssues = sources.filter(hasRemoteCheckIssue).length;
 	const [page, setPage] = useState(0);
 	const sourcePage = getStatusTablePage(
 		sources,
@@ -227,8 +227,8 @@ function ArchiveSourcesDetail({
 				<span className="muted-inline">
 					{formatInteger(sourcesWithCoverage)} / {formatInteger(sources.length)}{' '}
 					with verified coverage; {formatInteger(mismatchSources)} confirmed
-					mismatches; {formatInteger(sourcesAwaitingRetry)} awaiting remote
-					retries
+					mismatches; {formatInteger(remoteIssues)} with unresolved remote
+					checks
 				</span>
 			</summary>
 			<Link className="archive-inventory-link" href="/archives">
@@ -239,30 +239,30 @@ function ArchiveSourcesDetail({
 				<summary>Detailed per-root evidence</summary>
 				<div className="responsive-table">
 					<table className="archive-summary-table">
-					<thead>
-						<tr>
-							<th>Archive source</th>
-							<th>Integrity proof</th>
-							<th>Remote availability</th>
-							<th>Root state</th>
-							<th>Checkpoint coverage</th>
-							<th>Proof work</th>
-						</tr>
-					</thead>
-					<tbody>
-						{sources.length > 0 ? (
-							sourcePage.rows.map((source) => (
-								<ArchiveSourceRow
-									key={source.archiveUrlIdentity}
-									source={source}
-								/>
-							))
-						) : (
+						<thead>
 							<tr>
-								<td colSpan={6}>No archive sources captured.</td>
+								<th>Archive source</th>
+								<th>Integrity proof</th>
+								<th>Remote availability</th>
+								<th>Root state</th>
+								<th>Checkpoint coverage</th>
+								<th>Proof work</th>
 							</tr>
-						)}
-					</tbody>
+						</thead>
+						<tbody>
+							{sources.length > 0 ? (
+								sourcePage.rows.map((source) => (
+									<ArchiveSourceRow
+										key={source.archiveUrlIdentity}
+										source={source}
+									/>
+								))
+							) : (
+								<tr>
+									<td colSpan={6}>No archive sources captured.</td>
+								</tr>
+							)}
+						</tbody>
 					</table>
 				</div>
 				<StatusTablePagination

@@ -84,7 +84,10 @@ it('delivers API custom events asynchronously without forwarding identities or i
 	}, events);
 	const api = express();
 	api.use(traffic.observe);
+	api.use(express.json());
 	api.get('/v1/accounts/:account', (_req, res) => { res.status(200).end(); });
+	api.use('/rpc', (_req, res) => { res.status(200).end(); });
+	api.use('/horizon', (req, res) => { res.status(req.method === 'GET' ? 200 : 405).end(); });
 	try {
 		await request(api).get('/v1/accounts/private-wallet?key=private').set('User-Agent', 'private-agent')
 			.set('X-Forwarded-For', '192.0.2.99').expect(200);
@@ -95,14 +98,31 @@ it('delivers API custom events asynchronously without forwarding identities or i
 			props: { route: '/v1/accounts/{account}', method: 'GET', outcome: '2xx', scope: 'origin_http' } }]);
 		expect(JSON.stringify(payloads)).not.toMatch(/private|192\.0\.2\.99|pageview/);
 		await request(api).get('/private-unknown-route').expect(404);
+		const submit = { jsonrpc: '2.0', id: 'private-id', method: 'sendTransaction', params: { transaction: 'private-xdr' } };
+		await request(api).post('/rpc?key=private').send(submit).expect(200);
+		await request(api).post('/rpc/').send({ ...submit, method: 'private-method' }).expect(200);
+		await request(api).post('/rpc').send([submit, submit]).expect(200);
+		await request(api).get('/horizon/accounts/private-wallet/transactions?cursor=private').expect(200);
+		await request(api).post('/horizon/transactions').send({ tx: 'private-xdr' }).expect(405);
+		await request(api).get('/horizon/private-wallet').expect(200);
 	} finally {
 		release();
 		await traffic.close();
 	}
 	const summary = JSON.parse(lines.at(-1)!);
-	expect(summary.plausibleDelivery).toMatchObject({ semantics: 'process_cumulative', enqueued: 2,
-		accepted: 2, failed: 0, pending: 0, active: 0 });
-	expect(payloads.at(-1)).toMatchObject({ props: { route: 'UNMATCHED_ROUTE', method: 'GET', outcome: '4xx' } });
+	expect(summary.plausibleDelivery).toMatchObject({ semantics: 'process_cumulative', enqueued: 8,
+		accepted: 8, failed: 0, pending: 0, active: 0 });
+	expect(payloads.slice(1)).toMatchObject([
+		{ props: { route: 'UNMATCHED_ROUTE', method: 'GET', outcome: '4xx' } },
+		{ props: { route: '/rpc', method: 'POST', rpc_method: 'sendTransaction', outcome: '2xx' } },
+		{ props: { route: '/rpc', rpc_method: 'OTHER' } },
+		{ props: { route: '/rpc', rpc_method: 'BATCH_WITH_SUBMISSION' } },
+		{ props: { route: '/horizon/', method: 'GET', horizon_resource: 'accounts' } },
+		{ props: { route: '/horizon/', method: 'POST', horizon_resource: 'transactions', outcome: '4xx' } },
+		{ props: { route: '/horizon/', horizon_resource: 'OTHER' } }
+	]);
+	expect(summary.proxyUsage).toMatchObject({ 'POST /rpc sendTransaction': 1, 'GET /horizon/ accounts': 1 });
+	expect(JSON.stringify([lines, payloads])).not.toMatch(/private|192\.0\.2\.99|pageview/);
 });
 
 it('bounds the API event queue and retries only a connection refusal, not ambiguous or dropped events', async () => {
