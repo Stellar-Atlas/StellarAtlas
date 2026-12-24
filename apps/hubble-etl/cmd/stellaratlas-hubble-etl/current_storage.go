@@ -9,12 +9,27 @@ import (
 	"regexp"
 	"strconv"
 
+	"github.com/stellar/stellar-etl/v2/stellaratlas-hubble/internal/catalog"
 	"github.com/stellar/stellar-etl/v2/stellaratlas-hubble/internal/clickhouse"
 )
 
 const currentWriteBudgetEnv = "HUBBLE_ETL_CURRENT_WRITE_BUDGET_BYTES"
 const currentWriteMinimumEnv = "HUBBLE_ETL_CURRENT_WRITE_MIN_LEDGER"
 const currentWriteReadyEnv = "HUBBLE_ETL_CURRENT_WRITE_READY_FILE"
+const currentOutageEnv = "HUBBLE_ETL_CURRENT_OUTAGE_RANGE"
+
+func loadCurrentOutage(ready string, minimum uint32) (*catalog.CurrentOutage, error) {
+	raw, set := os.LookupEnv(currentOutageEnv)
+	if !set {
+		return nil, nil
+	}
+	var r catalog.CurrentOutage
+	if _, err := fmt.Sscanf(raw, "%d:%d", &r.Start, &r.End); err != nil ||
+		raw != fmt.Sprintf("%d:%d", r.Start, r.End) || ready == "" || minimum == 0 || !r.Valid(minimum) {
+		return nil, fmt.Errorf("%s requires start:end (at least 64 ledgers), within the configured guarded source", currentOutageEnv)
+	}
+	return &r, nil
+}
 
 var currentReadyPathPattern = regexp.MustCompile("^/run/([A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+$")
 

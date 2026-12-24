@@ -54,6 +54,9 @@ func (s *laneSelection) nextAgedOut(ctx context.Context, io currentWorkerIO, now
 			return catalog.Batch{}, false, err
 		}
 		for _, batch := range pending {
+			if s.excluded(batch) {
+				continue
+			}
 			if err := probe.Err(); err != nil {
 				return catalog.Batch{}, false, agedOutProbeError(ctx, io, err)
 			}

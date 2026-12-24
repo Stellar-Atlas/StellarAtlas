@@ -14,6 +14,7 @@ import (
 
 	"github.com/Stellar-Atlas/StellarAtlas/apps/full-history-etl/pkg/lcmbatch"
 	"github.com/stellar/stellar-etl/v2/stellaratlas-hubble/internal/backfill"
+	"github.com/stellar/stellar-etl/v2/stellaratlas-hubble/internal/catalog"
 	"github.com/stellar/stellar-etl/v2/stellaratlas-hubble/internal/clickhouse"
 	"github.com/stellar/stellar-etl/v2/stellaratlas-hubble/internal/publication"
 )
@@ -39,6 +40,7 @@ type config struct {
 	currentWriteBudgetBytes   uint64
 	currentWriteMinimumLedger uint32
 	currentWriteReadyPath     string
+	currentOutage             *catalog.CurrentOutage
 	reserveCurrent            bool
 	typedOperations           bool
 	readinessGuard            *backfill.WarehouseReadinessGuard
@@ -226,6 +228,10 @@ func loadConfig() (config, error) {
 	if err != nil {
 		return result, err
 	}
+	outage, err := loadCurrentOutage(currentWriteReadyPath, max(uint32(minimumStartLedger), currentWriteMinimum))
+	if err != nil {
+		return result, err
+	}
 	result = config{
 		pressureGuard:             guard,
 		currentGuard:              currentGuard,
@@ -235,6 +241,7 @@ func loadConfig() (config, error) {
 		currentWriteBudgetBytes:   currentWriteBudget,
 		currentWriteMinimumLedger: currentWriteMinimum,
 		currentWriteReadyPath:     currentWriteReadyPath,
+		currentOutage:             outage,
 		reserveCurrent:            reserveCurrent,
 		typedOperations:           typedOperations,
 		readinessGuard: &backfill.WarehouseReadinessGuard{
@@ -357,6 +364,7 @@ func backfillConfig(cfg config) backfill.Config {
 		HistoryStoragePolicy:         cfg.historyStoragePolicy,
 		CurrentWriteBudgetBytes:      cfg.currentWriteBudgetBytes,
 		CurrentWriteMinimumLedger:    cfg.currentWriteMinimumLedger,
+		CurrentOutage:                cfg.currentOutage,
 		ReadinessGuard:               cfg.readinessGuard,
 		Publisher:                    cfg.publisher,
 		OnProgress: func(summary backfill.Summary) {

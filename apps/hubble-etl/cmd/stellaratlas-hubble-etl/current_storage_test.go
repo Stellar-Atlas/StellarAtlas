@@ -7,6 +7,22 @@ import (
 	"github.com/stellar/stellar-etl/v2/stellaratlas-hubble/internal/clickhouse"
 )
 
+func TestCurrentOutageRequiresExplicitGuardedScope(t *testing.T) {
+	for _, raw := range []string{"", "00100:163", "100:163 ", "99:163", "100:162", "163:100", "100:4294967296"} {
+		t.Setenv(currentOutageEnv, raw)
+		if _, err := loadCurrentOutage("/run/test/ready", 100); err == nil {
+			t.Fatalf("accepted %q", raw)
+		}
+	}
+	t.Setenv(currentOutageEnv, "100:10000")
+	if _, err := loadCurrentOutage("", 100); err == nil {
+		t.Fatal("unguarded range accepted")
+	}
+	if r, err := loadCurrentOutage("/run/test/ready", 100); err != nil || r.Start != 100 || r.End != 10000 {
+		t.Fatalf("explicit paged range rejected: %v %v", r, err)
+	}
+}
+
 func TestCurrentWriteBudgetIsScopedToReservedCurrentPublisher(t *testing.T) {
 	root := t.TempDir()
 	policy := &clickhouse.HistoricalStoragePolicy{

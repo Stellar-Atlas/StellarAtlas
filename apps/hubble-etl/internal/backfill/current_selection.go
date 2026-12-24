@@ -95,6 +95,10 @@ func (c *currentClaims) resolvedBatch(batch catalog.Batch) (bool, error) {
 type laneSelection struct {
 	mu                   sync.Mutex // Protect selection/release only; never held during ingest.
 	current              bool
+	exclude              *catalog.CurrentOutage
+	lastOutageProbe      time.Time
+	outageStopped        bool
+	outageCursor         uint32
 	claims               *currentClaims
 	minimum              uint32
 	maximum              uint32
@@ -183,6 +187,10 @@ func (s *laneSelection) next(ctx context.Context, io currentWorkerIO) (catalog.B
 	}
 	for s.position < len(s.history) {
 		batch := s.history[s.position]
+		if s.excluded(batch) {
+			s.position++
+			continue
+		}
 		resolved, err := s.claims.resolvedBatch(batch)
 		if err != nil {
 			return catalog.Batch{}, false, err
