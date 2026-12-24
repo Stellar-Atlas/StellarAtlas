@@ -160,6 +160,36 @@ describe('HistoryDataRouter.integration', () => {
 		namespaceRemoved: false, namespaceIntentSha256: null,
 		evidenceSha256: '05'.repeat(32), transformRevision: '06'.repeat(20)
 	};
+	it('lists reproducible descriptors without retirement rows or filesystem probes', async () => {
+		const acquire = jest.fn();
+		const reader = express().use('/v1/history-data', historyDataRouter({ dataSource,
+			networkPassphrase: 'test', storageRoot, coldReader: { supports: item => item.byteCount === '4', acquire } }));
+		dataSource.query.mockImplementation(async (sql: string) => sql.includes('to_regclass')
+			? [{ available: false }] : ['transactions', 'operations'].map((dataset, i) => ({
+				...retirementRow, dataset, byteCount: String(i + 4), ledgerCount: 1024, processedAt: new Date(),
+				storageKey: 'network/ledger-close-meta/3-1026/' + dataset + '.parquet',
+				mediaType: 'application/vnd.apache.parquet', representation: 'typed-projection',
+				schemaVersion: 'stellar-atlas.full-history.' + dataset + '.v2', sha256: Buffer.alloc(32, 2)
+			})));
+		await request(reader).get('/v1/history-data/batches').expect(200).expect(r => {
+			const outputs = r.body.batches[0].outputs;
+			expect(outputs[0]).toMatchObject({ availability: 'on-demand', downloadPath: expect.stringMatching(/\/transactions$/) });
+			expect(outputs[1]).toMatchObject({ availability: 'retained',
+				downloadPath: expect.stringMatching(/\/operations$/), replacementPath: expect.stringMatching(/\/ledger-close-meta$/) });
+		});
+		dataSource.query.mockImplementation(async (sql: string) => {
+			if (sql.includes('to_regclass')) return [{ available: false }];
+			if (sql.includes('b.processing_manifest_sha256 as')) {
+				return [{ manifestSha256: Buffer.alloc(32, 3), canonicalSha256: Buffer.alloc(32, 4) }];
+			}
+			return [{ byteCount: '5', mediaType: 'application/vnd.apache.parquet', sha256: Buffer.alloc(32, 2),
+				storageKey: 'network/ledger-close-meta/3-1026/operations.parquet' }];
+		});
+		await request(reader).get('/v1/history-data/batches/' + retirementRow.batchId + '/operations')
+			.expect(503).expect('Cache-Control', 'no-store').expect(r =>
+				expect(r.body.replacementPath).toBe('/v1/history-data/batches/' + retirementRow.batchId + '/ledger-close-meta'));
+		expect(acquire).not.toHaveBeenCalled();
+	});
 	it('returns Gone before filesystem access for explicitly retired exports', async () => {
 		const { createHash } = await import('node:crypto');
 		const row = { ...retirementRow, networkIdSha256: createHash('sha256')

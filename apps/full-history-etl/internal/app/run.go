@@ -72,7 +72,10 @@ func Run(ctx context.Context, config Config) (ProcessingReceipt, error) {
 		}
 	}()
 
-	outputs, err := output.OpenCollection(stage, config.MaxOutputBytes, config.StartLedger, config.EndLedger, config.CompactLedgerEntryChanges)
+	outputs, err := output.OpenCollection(stage, config.MaxOutputBytes, config.StartLedger, config.EndLedger, output.CollectionOptions{
+		CompactLedgerEntryChanges: config.CompactLedgerEntryChanges,
+		DigestOnlyProjections:     config.DigestOnlyProjections,
+	})
 	if err != nil {
 		return ProcessingReceipt{}, err
 	}

@@ -1,3 +1,12 @@
+import { createHash } from 'node:crypto';
+import { hash as stellarHash } from '@stellar/stellar-sdk';
+import { mkdir, mkdtemp, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+	fullHistoryLedgerCloseMetaRange, fullHistoryLedgerCloseMetaSha256Digest
+} from '../../../domain/full-history-ledger-close-meta/FullHistoryLedgerCloseMetaBatch.js';
+import { verifyGoFullHistoryLedgerCloseMetaPublication } from '../GoFullHistoryLedgerCloseMetaPublicationVerifier.js';
 import {
 	parseGoFullHistoryLedgerCloseMetaManifest,
 	parseGoFullHistoryLedgerCloseMetaReceipt,
@@ -5,6 +14,55 @@ import {
 } from '../GoFullHistoryLedgerCloseMetaReceipt.js';
 
 describe('GoFullHistoryLedgerCloseMetaReceipt', () => {
+	it('checks replay, manifest and exact file set before accepting digest-only descriptors', async () => {
+		const hash = (value: Buffer) => createHash('sha256').update(value).digest('hex');
+		const manifest = manifestFixture();
+		const networkPassphrase = 'test network';
+		const networkId = Buffer.from(stellarHash(Buffer.from(networkPassphrase, 'utf8'))).toString('hex');
+		manifest.network.networkIdSha256 = networkId;
+		const prefix = networkId + '/ledger-close-meta/3-4/';
+		for (const output of manifest.outputs) output.storageKey = output.storageKey.replace(NETWORK_ID, networkId);
+		const inputs = manifest.sourceObjects.map(source => {
+			const bytes = Buffer.alloc(source.compressedByteCount, source.startLedger);
+			source.compressedSha256 = hash(bytes);
+			return { expectedRange: fullHistoryLedgerCloseMetaRange(source.startLedger, source.endLedger),
+				object: { bytes, identity: { generation: '1', objectKey: source.objectKey, sourceUri: 'https://fixture.invalid/source' } } };
+		});
+		const canonical = Buffer.alloc(manifest.outputs[0]!.byteCount, 7);
+		manifest.outputs[0]!.sha256 = hash(canonical);
+		const encoded = JSON.stringify(manifest);
+		const receipt = parseGoFullHistoryLedgerCloseMetaReceipt({
+			...receiptFixture(), network: manifest.network, sourceObjects: manifest.sourceObjects,
+			outputs: manifest.outputs, manifestSha256: hash(Buffer.from(encoded)), manifestStorageKey: prefix + 'manifest.json'
+		});
+		const typedOutputRoot = await realpath(await mkdtemp(join(tmpdir(), 'digest-only-')));
+		const outputPath = join(typedOutputRoot, prefix.slice(0,-1));
+		const source = join(outputPath, 'ledger-close-meta.xdr.zst');
+		const metadata = join(outputPath, 'manifest.json');
+		const verify = (digestOnlyProjections = true) => verifyGoFullHistoryLedgerCloseMetaPublication({
+			digestOnlyProjections, typedOutputRoot, outputPath, networkName: manifest.network.name, receipt,
+			request: { networkPassphrase, inputs, source: { configDigest: fullHistoryLedgerCloseMetaSha256Digest(DIGEST_A), sourceId: 'fixture' } }
+		});
+		try {
+			await mkdir(outputPath, { recursive: true });
+			await writeFile(metadata, encoded);
+			await expect(verify()).rejects.toMatchObject({ code: 'ENOENT' });
+			await writeFile(source, canonical);
+			await expect(verify(false)).rejects.toMatchObject({ code: 'ENOENT' });
+			await expect(verify()).resolves.toMatchObject({ outputs: receipt.outputs });
+			const projection = join(outputPath, 'ledgers.parquet');
+			await writeFile(projection, 'unexpected');
+			await expect(verify()).rejects.toThrow('unexpected files');
+			await unlink(projection);
+			await writeFile(source, Buffer.alloc(canonical.length));
+			await expect(verify()).rejects.toThrow('hash mismatch');
+			await writeFile(metadata, encoded + ' ');
+			await expect(verify()).rejects.toThrow('manifest hash');
+		} finally {
+			await rm(typedOutputRoot, { recursive: true, force: true });
+		}
+	});
+
 	it('accepts the deployed SDK/XDR pair and preserves historical producer receipts', () => {
 		const historical = manifestFixture();
 		expect(

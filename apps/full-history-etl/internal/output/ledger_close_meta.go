@@ -43,7 +43,7 @@ func newLedgerCloseMetaSink(directory string, budget *byteBudget, start, end uin
 	if err != nil {
 		return nil, fmt.Errorf("create canonical LedgerCloseMeta output: %w", err)
 	}
-	encoder, err := zstd.NewWriter(&budgetWriter{file: file, budget: budget}, zstd.WithEncoderConcurrency(1))
+	encoder, err := zstd.NewWriter(&budgetWriter{target: file, budget: budget}, zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		file.Close()
 		return nil, fmt.Errorf("create canonical LedgerCloseMeta encoder: %w", err)

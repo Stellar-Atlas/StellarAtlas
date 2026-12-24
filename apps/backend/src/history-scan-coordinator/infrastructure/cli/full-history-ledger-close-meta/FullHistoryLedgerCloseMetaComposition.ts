@@ -88,6 +88,7 @@ export function composeFullHistoryLedgerCloseMetaService(
 	);
 	const processor = new GoFullHistoryLedgerCloseMetaProcessor({
 		executablePath: config.executablePath,
+		...(config.digestOnlyProjections === true ? { digestOnlyProjections: true } : {}),
 		retirementRecoveryReader: derivedOutputRecoveryReader(dataSource),
 		...(config.compactLedgerEntryChanges === undefined ? {} : {
 			compactLedgerEntryChanges: config.compactLedgerEntryChanges

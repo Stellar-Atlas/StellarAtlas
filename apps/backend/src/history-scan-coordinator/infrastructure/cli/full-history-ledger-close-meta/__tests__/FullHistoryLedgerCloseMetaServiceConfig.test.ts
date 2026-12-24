@@ -2,6 +2,18 @@ import { parseFullHistoryLedgerCloseMetaServiceConfig } from '../FullHistoryLedg
 import { selectsCompactLedgerEntryChanges } from '../../../full-history-ledger-close-meta/FullHistoryLedgerEntryCompactSelection.js';
 
 describe('parseFullHistoryLedgerCloseMetaServiceConfig', () => {
+	it('requires an explicit digest-only projection opt-in', () => {
+		const read = (value?: string) => parseFullHistoryLedgerCloseMetaServiceConfig({
+			...environment(), FULL_HISTORY_LEDGER_CLOSE_META_DIGEST_ONLY_PROJECTIONS: value
+		}).digestOnlyProjections;
+		expect(read()).toBe(false);
+		expect(read('false')).toBe(false);
+		expect(read('true')).toBe(true);
+		for (const value of ['', '1', 'TRUE', 'true\n']) {
+			expect(() => read(value)).toThrow('digest-only projections must equal true or false');
+		}
+	});
+
 	it('opts only new plans into compact format with a strict default-false flag', () => {
 		for (const [value, expected] of [[undefined, false], ['false', false], ['true', true]] as const) {
 			const config = parseFullHistoryLedgerCloseMetaServiceConfig({ ...environment(),

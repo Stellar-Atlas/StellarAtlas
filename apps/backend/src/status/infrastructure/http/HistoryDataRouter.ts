@@ -7,7 +7,9 @@ import { basename, resolve, sep } from 'node:path';
 import type { DataSource } from 'typeorm';
 import { hashNetworkPassphrase } from '@history-scan-coordinator/domain/full-history/FullHistoryCanonicalTypes.js';
 import {
+	COMPACT_LEDGER_ENTRY_CHANGE_SCHEMA_VERSION,
 	FULL_HISTORY_LEDGER_CLOSE_META_DATASETS,
+	FULL_HISTORY_LEDGER_CLOSE_META_SCHEMA_VERSIONS,
 	type FullHistoryLedgerCloseMetaDataset
 } from '@history-scan-coordinator/domain/full-history-ledger-close-meta/FullHistoryLedgerCloseMetaProcessing.js';
 import { readFullHistoryLedgerCloseMetaCoverage } from '../../use-cases/get-full-history-status/FullHistoryLedgerCloseMetaCoverage.js';
@@ -22,6 +24,7 @@ export interface HistoryDataRouterConfig {
 
 interface BatchDatasetRow {
 	readonly batchId: string;
+	readonly storageKey: string;
 	readonly byteCount: number | string;
 	readonly dataset: string;
 	readonly endLedger: number | string;
@@ -165,6 +168,7 @@ export const HistoryDataRouterWrapper = (
 			return res.status(400).json({ error: 'Invalid history data artifact' });
 		}
 
+		let replacementPath: string | undefined;
 		try {
 			const rows = await config.dataSource.query<DownloadRow[]>(downloadSql, [
 				networkHash,
@@ -200,6 +204,7 @@ export const HistoryDataRouterWrapper = (
 						if (!identity) throw error;
 						const coldPlan: ColdPlan = { batchId: req.params.batchId, manifestSha256: digest(identity.manifestSha256),
 							canonicalSha256: digest(identity.canonicalSha256) };
+						replacementPath = '/v1/history-data/batches/' + req.params.batchId + '/ledger-close-meta';
 						const output: ColdOutput = { dataset, outputSha256: digest(artifact.sha256),
 							byteCount: unsignedString(artifact.byteCount, 'byteCount'), storageKey: artifact.storageKey };
 						if (!config.coldReader?.supports(output)) throw error;
@@ -223,13 +228,14 @@ export const HistoryDataRouterWrapper = (
 				if (retirement.outputSha256 !== digest(artifact.sha256) ||
 					retirement.byteCount !== unsignedString(artifact.byteCount, 'byteCount') ||
 					retirement.storageKey !== artifact.storageKey) throw new Error('Retirement descriptor mismatch');
+				replacementPath = '/v1/history-data/batches/' + req.params.batchId + '/ledger-close-meta';
 				if (config.coldReader?.supports(retirement)) {
 					return await serveColdHistoryDownload(req, res, plan, retirement, artifact.mediaType,
 						config.coldReader, async () => canonicalSource(plan));
 				}
 				return res.status(410).setHeader('Cache-Control', 'no-store').json({
 					error: 'This derived export has been retired',
-					replacementPath: '/v1/history-data/batches/' + req.params.batchId + '/ledger-close-meta',
+					replacementPath,
 					explanation: 'The canonical replay remains available. A regenerated projection is a new export, not the historical compressed bytes.'
 				});
 			}
@@ -241,7 +247,7 @@ export const HistoryDataRouterWrapper = (
 			return res
 				.status(503)
 				.setHeader('Cache-Control', 'no-store')
-				.json({ error: 'History data artifact is unavailable' });
+				.json({ error: 'History data artifact is unavailable', ...(replacementPath ? { replacementPath } : {}) });
 		}
 		async function canonicalSource(selectedPlan: ColdPlan) {
 			const [canonical] = await config.dataSource.query<DownloadRow[]>(downloadSql,
@@ -278,12 +284,22 @@ function mapBatchRows(
 			.find(output => output.dataset === dataset);
 		if (retired && (retired.outputSha256 !== digest(row.sha256) ||
 			retired.byteCount !== unsignedString(row.byteCount, 'byteCount'))) throw new Error('Retirement descriptor mismatch');
-		const onDemand = retired && cold?.supports(retired);
+		// The immutable descriptor does not assert physical residency. Advertise
+		// the supported delivery path without probing the filesystem per row.
+		// A download still opens a hot file first, including older publications.
+		const regenerable = cold && isColdProjectionDataset(dataset) &&
+			row.representation === 'typed-projection' &&
+			(row.schemaVersion === FULL_HISTORY_LEDGER_CLOSE_META_SCHEMA_VERSIONS[dataset] ||
+				(dataset === 'ledger-entry-changes' && row.schemaVersion === COMPACT_LEDGER_ENTRY_CHANGE_SCHEMA_VERSION))
+			? { dataset, storageKey: row.storageKey, byteCount: unsignedString(row.byteCount, 'byteCount'),
+				outputSha256: digest(row.sha256) } : undefined;
+		const projection = retired ?? regenerable;
+		const onDemand = projection && cold?.supports(projection);
 		batch.outputs.push({
 			byteCount: unsignedString(row.byteCount, 'byteCount'),
 			dataset,
 			availability: onDemand ? 'on-demand' : retired ? 'retired' : 'retained',
-			replacementPath: retired ? '/v1/history-data/batches/' + row.batchId + '/ledger-close-meta' : null,
+			replacementPath: projection ? '/v1/history-data/batches/' + row.batchId + '/ledger-close-meta' : null,
 			downloadPath: retired && !onDemand ? null :
 				'/v1/history-data/batches/' +
 				encodeURIComponent(row.batchId) +
@@ -407,6 +423,7 @@ const batchListSql = [
 	' selected."ledger_count" as "ledgerCount",',
 	' selected."processed_at" as "processedAt",',
 	'dataset."dataset", dataset."media_type" as "mediaType",',
+	'dataset."storage_key" as "storageKey",',
 	'dataset."representation", dataset."schema_version" as "schemaVersion",',
 	'dataset."record_count"::text as "recordCount",',
 	'dataset."output_bytes"::text as "byteCount",',

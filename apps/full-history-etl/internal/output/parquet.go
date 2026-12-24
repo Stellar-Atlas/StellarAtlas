@@ -5,11 +5,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"os"
 	"path/filepath"
-	"sync"
 
 	"github.com/Stellar-Atlas/StellarAtlas/apps/full-history-etl/internal/model"
 	"github.com/xitongsys/parquet-go/parquet"
@@ -100,25 +98,16 @@ type Sink[T any] struct {
 	finished       bool
 }
 
-type byteBudget struct {
-	mu           sync.Mutex
-	max          int64
-	used         int64
-	digestWrites bool
+type CollectionOptions struct {
+	CompactLedgerEntryChanges bool
+	DigestOnlyProjections     bool
 }
 
-type budgetWriter struct {
-	file    *os.File
-	budget  *byteBudget
-	digest  hash.Hash
-	written int64
-}
-
-func OpenCollection(directory string, maxBytes int64, startLedger, endLedger uint32, compactLedgerEntryChanges bool) (*Collection, error) {
+func OpenCollection(directory string, maxBytes int64, startLedger, endLedger uint32, options CollectionOptions) (*Collection, error) {
 	if maxBytes <= 0 {
 		return nil, fmt.Errorf("output byte limit must be positive")
 	}
-	budget := &byteBudget{max: maxBytes}
+	budget := &byteBudget{max: maxBytes, digestOnlyProjections: options.DigestOnlyProjections}
 	collection := &Collection{}
 	var err error
 	defer func() {
@@ -155,7 +144,7 @@ func OpenCollection(directory string, maxBytes int64, startLedger, endLedger uin
 		return nil, err
 	}
 	collection.sinks = append(collection.sinks, collection.ContractEvents)
-	if collection.LedgerEntryChanges, err = newLedgerEntryChangeSink(directory, budget, specifications[6], compactLedgerEntryChanges); err != nil {
+	if collection.LedgerEntryChanges, err = newLedgerEntryChangeSink(directory, budget, specifications[6], options.CompactLedgerEntryChanges); err != nil {
 		return nil, err
 	}
 	collection.sinks = append(collection.sinks, collection.LedgerEntryChanges)
@@ -172,17 +161,18 @@ func OpenCollection(directory string, maxBytes int64, startLedger, endLedger uin
 
 func newSink[T any](directory string, budget *byteBudget, specification Specification) (*Sink[T], error) {
 	path := filepath.Join(directory, specification.Filename)
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if budget.digestOnlyProjections && !SupportsProjection(specification) {
+		return nil, fmt.Errorf("cannot reconstruct %s projection", specification.Dataset)
+	}
+	out, file, err := openProjectionWriter(path, budget)
 	if err != nil {
 		return nil, fmt.Errorf("create %s output: %w", specification.Dataset, err)
 	}
-	out := &budgetWriter{file: file, budget: budget}
-	if budget.digestWrites {
-		out.digest = sha256.New()
-	}
 	parquetWriter, err := writer.NewParquetWriterFromWriter(out, new(T), 1)
 	if err != nil {
-		file.Close()
+		if file != nil {
+			_ = file.Close()
+		}
 		return nil, fmt.Errorf("create %s parquet writer: %w", specification.Dataset, err)
 	}
 	parquetWriter.RowGroupSize = rowGroupBytes
@@ -251,9 +241,12 @@ func (s *Sink[T]) finish() error {
 	}
 	s.finished = true
 	writeErr := s.writer.WriteStop()
-	syncErr := s.file.Sync()
-	closeErr := s.file.Close()
-	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
+	var syncErr, closeErr error
+	if s.file != nil {
+		syncErr = s.file.Sync()
+		closeErr = s.file.Close()
+	}
+	if err := errors.Join(writeErr, s.output.writeErr, syncErr, closeErr); err != nil {
 		return fmt.Errorf("finish %s output: %w", s.dataset, err)
 	}
 	return nil
@@ -264,7 +257,9 @@ func (s *Sink[T]) abort() {
 		return
 	}
 	s.finished = true
-	_ = s.file.Close()
+	if s.file != nil {
+		_ = s.file.Close()
+	}
 }
 
 func (s *Sink[T]) descriptor() (Descriptor, error) {
@@ -292,24 +287,6 @@ func (s *Sink[T]) descriptor() (Descriptor, error) {
 		SHA256:         digest,
 		StorageKey:     s.filename,
 	}, nil
-}
-
-func (w *budgetWriter) Write(data []byte) (int, error) {
-	w.budget.mu.Lock()
-	defer w.budget.mu.Unlock()
-	if int64(len(data)) > w.budget.max-w.budget.used {
-		return 0, fmt.Errorf("aggregate parquet output exceeds byte limit %d", w.budget.max)
-	}
-	n, err := w.file.Write(data)
-	w.budget.used += int64(n)
-	if err == nil && n != len(data) {
-		err = io.ErrShortWrite
-	}
-	if w.digest != nil {
-		_, _ = w.digest.Write(data[:n])
-		w.written += int64(n)
-	}
-	return n, err
 }
 
 func hashFile(path string) (string, int64, error) {

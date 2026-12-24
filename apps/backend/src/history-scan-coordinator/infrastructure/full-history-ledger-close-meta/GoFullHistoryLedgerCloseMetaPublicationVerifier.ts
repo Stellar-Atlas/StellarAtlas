@@ -1,9 +1,11 @@
 import { assertDerivedOutputRecovery, type DerivedOutputRecovery } from './FullHistoryDerivedOutputRetirement.js';
 import { createHash } from 'node:crypto';
-import { constants, open, readdir } from 'node:fs/promises';
+import { hash as stellarHash } from '@stellar/stellar-sdk';
+import { constants, open, readdir, realpath } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import {
 	COMPACT_LEDGER_ENTRY_CHANGE_SCHEMA_VERSION,
+	FULL_HISTORY_LEDGER_CLOSE_META_DATASETS,
 	FULL_HISTORY_LEDGER_CLOSE_META_SOURCE_DISPOSITION,
 	FULL_HISTORY_LEDGER_CLOSE_META_SCHEMA_VERSIONS,
 	assertFullHistoryLedgerCloseMetaProcessingReceipt,
@@ -21,6 +23,7 @@ const maximumPublishedEntries = 64;
 
 interface VerificationRequest {
 	readonly networkName: string;
+	readonly digestOnlyProjections?: boolean;
 	readonly recoveredOutput?: boolean;
 	readonly retirementRecovery?: DerivedOutputRecovery;
 	readonly outputPath: string;
@@ -40,6 +43,21 @@ export async function verifyGoFullHistoryLedgerCloseMetaPublication(
 		verification.outputPath,
 		receipt.manifestStorageKey
 	);
+	const digestOnly = verification.digestOnlyProjections === true && !verification.recoveredOutput;
+	if (digestOnly) {
+		const prefix = receipt.network.networkIdSha256 + '/ledger-close-meta/' +
+			receipt.range.startSequence + '-' + receipt.range.endSequence + '/';
+		if (verification.retirementRecovery !== undefined ||
+			receipt.manifestStorageKey !== prefix + 'manifest.json' ||
+			receipt.outputs.length !== FULL_HISTORY_LEDGER_CLOSE_META_DATASETS.length ||
+			receipt.outputs[0]?.dataset !== 'ledger-close-meta' ||
+			receipt.outputs.some(output => output.byteCount < 8 ||
+				output.storageKey !== prefix + (output.dataset === 'ledger-close-meta'
+					? 'ledger-close-meta.xdr.zst' : output.dataset + '.parquet')) ||
+			await realpath(verification.outputPath) !== resolve(verification.outputPath)) {
+			throw new Error('Invalid digest-only publication layout');
+		}
+	}
 	const manifestBytes = await readBoundedFile(
 		manifestPath,
 		maximumManifestBytes
@@ -58,7 +76,7 @@ export async function verifyGoFullHistoryLedgerCloseMetaPublication(
 	if (verification.retirementRecovery !== undefined) {
 		assertDerivedOutputRecovery(verification.retirementRecovery, receipt, receipt.network.networkIdSha256);
 	}
-	await verifyOutputFiles(verification, manifestPath);
+	await verifyOutputFiles(verification, manifestPath, digestOnly);
 	const processing: FullHistoryLedgerCloseMetaProcessingReceipt = {
 		manifestSha256: receipt.manifestSha256,
 		outputs: receipt.outputs,
@@ -78,9 +96,10 @@ export async function verifyGoFullHistoryLedgerCloseMetaPublication(
 }
 
 function assertNetwork(verification: VerificationRequest): void {
-	const expectedNetworkId = sha256(
+	// Use the SDK's public network ID derivation, as the protocol does.
+	const expectedNetworkId = Buffer.from(stellarHash(
 		Buffer.from(verification.request.networkPassphrase, 'utf8')
-	);
+	)).toString('hex');
 	if (
 		verification.receipt.network.name !== verification.networkName ||
 		verification.receipt.network.networkIdSha256 !== expectedNetworkId
@@ -123,7 +142,8 @@ function assertSourcesMatch(
 
 async function verifyOutputFiles(
 	verification: VerificationRequest,
-	manifestPath: string
+	manifestPath: string,
+	digestOnly: boolean
 ): Promise<void> {
 	const expectedFiles = new Set<string>([
 		relative(verification.outputPath, manifestPath)
@@ -136,6 +156,9 @@ async function verifyOutputFiles(
 			verification.outputPath,
 			output.storageKey
 		);
+		// The manifest still commits every typed descriptor. Only a new,
+		// explicitly requested publication must contain exactly two files.
+		if (digestOnly && canonicalVerified && output.representation === 'typed-projection') continue;
 		const recovery = verification.retirementRecovery;
 		const namespaceRemoved = recovery?.version === 2 && recovery.outputs.some(
 			item => item.dataset === output.dataset && item.namespaceRemoved
@@ -164,7 +187,8 @@ async function verifyOutputFiles(
 		}
 		expectedFiles.add(relative(verification.outputPath, pathname));
 	}
-	const actualFiles = await listPublishedFiles(verification.outputPath);
+	if (!canonicalVerified) throw new Error('Missing verified canonical replay');
+	const actualFiles = await listPublishedFiles(verification.outputPath, digestOnly);
 	if (!sameStringSet(expectedFiles, actualFiles)) {
 		throw new Error('Full-history ETL published unexpected files');
 	}
@@ -239,7 +263,7 @@ async function hashRegularFile(
 	}
 }
 
-async function listPublishedFiles(outputPath: string): Promise<Set<string>> {
+async function listPublishedFiles(outputPath: string, flat: boolean): Promise<Set<string>> {
 	const files = new Set<string>();
 	const directories = [outputPath];
 	let entriesSeen = 0;
@@ -251,7 +275,7 @@ async function listPublishedFiles(outputPath: string): Promise<Set<string>> {
 				throw new Error('Full-history ETL output contains too many entries');
 			}
 			const pathname = join(directory, entry.name);
-			if (entry.isDirectory()) directories.push(pathname);
+			if (entry.isDirectory() && !flat) directories.push(pathname);
 			else if (entry.isFile()) files.add(relative(outputPath, pathname));
 			else throw new Error('Full-history ETL output contains a special file');
 		}

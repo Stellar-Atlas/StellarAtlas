@@ -118,6 +118,18 @@ describeWithBinary('GoFullHistoryLedgerCloseMetaProcessor', () => {
 		expect(await readdir(temporaryInputRoot)).toEqual([]);
 	});
 
+	it.each([false, true])('publishes only replay and manifest when selected, compact=%s', async (compact) => {
+		const request = requestFor(await readFile(join(process.cwd(),
+			'apps/full-history-etl/internal/testdata/FCD285FF--53312000.xdr.zstd')));
+		const processor = createProcessor(compact, undefined, true);
+		const first = await processor.processAndCommit(request, new AbortController().signal);
+		const canonical = first.outputs.find(output => output.dataset === 'ledger-close-meta')!;
+		expect(first.outputs).toHaveLength(10);
+		expect((await readdir(dirname(join(typedOutputRoot, canonical.storageKey)))).sort())
+			.toEqual(['ledger-close-meta.xdr.zst', 'manifest.json']);
+		await expect(processor.processAndCommit(request, new AbortController().signal)).resolves.toEqual(first);
+	});
+
 	it.each([false, true])('retries all nine cold projections without retirement rows, compact=%s', async (compact) => {
 		const bytes = await readFile(join(process.cwd(),
 			'apps/full-history-etl/internal/testdata/FCD285FF--53312000.xdr.zstd'));
@@ -240,8 +252,9 @@ describeWithBinary('GoFullHistoryLedgerCloseMetaProcessor', () => {
 		expect(await readdir(temporaryInputRoot)).toEqual([]);
 	});
 
-	function createProcessor(compact = false, retirementRecoveryReader?: DerivedOutputRecoveryReader): GoFullHistoryLedgerCloseMetaProcessor {
+	function createProcessor(compact = false, retirementRecoveryReader?: DerivedOutputRecoveryReader, digestOnly = false): GoFullHistoryLedgerCloseMetaProcessor {
 		return new GoFullHistoryLedgerCloseMetaProcessor({
+			...(digestOnly ? { digestOnlyProjections: true } : {}),
 			executablePath: executablePath!,
 			...(retirementRecoveryReader === undefined ? {} : { retirementRecoveryReader }),
 			...(compact ? { compactLedgerEntryChanges: { startLedger: 53_312_000, endLedger: 53_312_000 } } : {}),
