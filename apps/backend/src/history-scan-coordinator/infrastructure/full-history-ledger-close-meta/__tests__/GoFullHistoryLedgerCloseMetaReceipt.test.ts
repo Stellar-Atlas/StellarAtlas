@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { hash as stellarHash } from '@stellar/stellar-sdk';
 import { mkdir, mkdtemp, realpath, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,12 +15,13 @@ import {
 
 describe('GoFullHistoryLedgerCloseMetaReceipt', () => {
 	it('checks replay, manifest and exact file set before accepting digest-only descriptors', async () => {
-		const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+		const hash = (value: Buffer) => createHash('sha256').update(value).digest('hex');
 		const manifest = manifestFixture();
 		const networkPassphrase = 'test network';
-		manifest.network.networkIdSha256 = hash(networkPassphrase);
-		const prefix = hash(networkPassphrase) + '/ledger-close-meta/3-4/';
-		for (const output of manifest.outputs) output.storageKey = output.storageKey.replace(NETWORK_ID, hash(networkPassphrase));
+		const networkId = Buffer.from(stellarHash(Buffer.from(networkPassphrase, 'utf8'))).toString('hex');
+		manifest.network.networkIdSha256 = networkId;
+		const prefix = networkId + '/ledger-close-meta/3-4/';
+		for (const output of manifest.outputs) output.storageKey = output.storageKey.replace(NETWORK_ID, networkId);
 		const inputs = manifest.sourceObjects.map(source => {
 			const bytes = Buffer.alloc(source.compressedByteCount, source.startLedger);
 			source.compressedSha256 = hash(bytes);
@@ -31,7 +33,7 @@ describe('GoFullHistoryLedgerCloseMetaReceipt', () => {
 		const encoded = JSON.stringify(manifest);
 		const receipt = parseGoFullHistoryLedgerCloseMetaReceipt({
 			...receiptFixture(), network: manifest.network, sourceObjects: manifest.sourceObjects,
-			outputs: manifest.outputs, manifestSha256: hash(encoded), manifestStorageKey: prefix + 'manifest.json'
+			outputs: manifest.outputs, manifestSha256: hash(Buffer.from(encoded)), manifestStorageKey: prefix + 'manifest.json'
 		});
 		const typedOutputRoot = await realpath(await mkdtemp(join(tmpdir(), 'digest-only-')));
 		const outputPath = join(typedOutputRoot, prefix.slice(0,-1));

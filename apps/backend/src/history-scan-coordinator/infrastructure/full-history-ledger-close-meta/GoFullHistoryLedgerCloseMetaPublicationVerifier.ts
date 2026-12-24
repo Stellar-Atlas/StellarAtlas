@@ -1,5 +1,6 @@
 import { assertDerivedOutputRecovery, type DerivedOutputRecovery } from './FullHistoryDerivedOutputRetirement.js';
 import { createHash } from 'node:crypto';
+import { hash as stellarHash } from '@stellar/stellar-sdk';
 import { constants, open, readdir, realpath } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import {
@@ -95,9 +96,10 @@ export async function verifyGoFullHistoryLedgerCloseMetaPublication(
 }
 
 function assertNetwork(verification: VerificationRequest): void {
-	const expectedNetworkId = sha256(
+	// Use the SDK's public network ID derivation, as the protocol does.
+	const expectedNetworkId = Buffer.from(stellarHash(
 		Buffer.from(verification.request.networkPassphrase, 'utf8')
-	);
+	)).toString('hex');
 	if (
 		verification.receipt.network.name !== verification.networkName ||
 		verification.receipt.network.networkIdSha256 !== expectedNetworkId
