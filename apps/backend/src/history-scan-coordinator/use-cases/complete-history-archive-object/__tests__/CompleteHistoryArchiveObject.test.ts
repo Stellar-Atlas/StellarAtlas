@@ -437,6 +437,71 @@ describe('CompleteHistoryArchiveObject', () => {
 		}
 	});
 
+	it.each([
+		['unmaterialized probe', 'adaptive-missing-probe', false, 127, true, 1],
+		['already materialized', 'adaptive-missing-probe', true, 127, true, 0],
+		['ordinary checkpoint', 'planned-frontier', false, 127, true, 0],
+		['other checkpoint facts', 'adaptive-missing-probe', false, 191, true, 0],
+		['current marker', 'adaptive-missing-probe', false, 127, false, 0]
+	] as const)(
+		'handles a stored checkpoint fanout marker: %s',
+		async (_label, reason, materialized, ledger, stale, activations) => {
+			const object = createCheckpointObject();
+			object.status = 'verified';
+			object.executionReason = reason;
+			object.verifiedAt = new Date('2026-12-24T18:23:21Z');
+			object.descendantsPlannedAt = stale
+				? new Date('2026-08-21T03:09:56Z')
+				: object.verifiedAt;
+			object.dependenciesMaterializedAt = materialized
+				? object.verifiedAt
+				: null;
+			object.verificationFacts = {
+				checkpointHistoryArchiveState: createArchiveMetadata(ledger, {
+					networkPassphrase: 'Public Global Stellar Network ; September 2015'
+				})
+			};
+			objectRepository.findByRemoteId.mockResolvedValue(object);
+			const useCase = new CompleteHistoryArchiveObject(
+				objectRepository,
+				stateRepository,
+				eventRecorder,
+				checkpointProofRepository
+			);
+
+			await useCase.reconcilePersisted(object);
+			expect(
+				objectRepository.materializeCheckpointDependencies
+			).toHaveBeenCalledTimes(activations);
+			expect(objectRepository.activateObjects).toHaveBeenCalledTimes(
+				activations
+			);
+			expect(objectRepository.planObjects).not.toHaveBeenCalled();
+			expect(stateRepository.findByUrl).not.toHaveBeenCalled();
+			if (activations === 1) {
+				expect(
+					objectRepository.materializeCheckpointDependencies
+				).toHaveBeenCalledWith(object.remoteId);
+				const children = objectRepository.activateObjects.mock.calls[0]![0];
+				expect(children.map((child) => child.objectType)).toEqual(
+					expect.arrayContaining([
+						'ledger',
+						'transactions',
+						'results',
+						'bucket'
+					])
+				);
+				expect(
+					children.every(
+						(child) =>
+							child.checkpointLedger === object.checkpointLedger &&
+							child.archiveUrlIdentity === object.archiveUrlIdentity
+					)
+				).toBe(true);
+			}
+		}
+	);
+
 	it('repairs stale fanout markers without plan-table writes', async () => {
 		const first = createCheckpointObject(
 			127,

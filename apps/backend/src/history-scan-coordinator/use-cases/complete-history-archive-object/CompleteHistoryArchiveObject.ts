@@ -518,7 +518,9 @@ export class CompleteHistoryArchiveObject {
 		if (
 			object.objectType !== 'checkpoint-state' ||
 			object.status !== 'verified' ||
-			(!force && object.descendantsPlannedAt !== null)
+			(!force &&
+				object.descendantsPlannedAt !== null &&
+				!needsAdaptiveProbeFanout(object))
 		) {
 			return Promise.resolve();
 		}
@@ -774,6 +776,21 @@ export class CompleteHistoryArchiveObject {
 			}
 		};
 	}
+}
+
+// A legacy planning stamp can predate the first successful adaptive probe.
+// Outside the sequential frontier it won't be rediscovered by normal fanout.
+function needsAdaptiveProbeFanout(object: HistoryArchiveObject): boolean {
+	return (
+		object.executionReason === 'adaptive-missing-probe' &&
+		object.dependenciesMaterializedAt === null &&
+		object.descendantsPlannedAt !== null &&
+		object.verifiedAt !== null &&
+		object.descendantsPlannedAt < object.verifiedAt &&
+		object.checkpointLedger !== null &&
+		getCheckpointHistoryArchiveStateMetadata(object.verificationFacts)
+			?.stellarHistory.currentLedger === object.checkpointLedger
+	);
 }
 
 function getCheckpointHistoryArchiveStateMetadata(
