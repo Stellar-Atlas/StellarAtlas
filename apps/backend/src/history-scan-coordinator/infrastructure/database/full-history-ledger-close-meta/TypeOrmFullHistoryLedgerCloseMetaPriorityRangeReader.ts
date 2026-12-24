@@ -1,4 +1,5 @@
 import type { DataSource } from 'typeorm';
+import { FullHistoryCurrentRecoveryRangeReader, type CurrentRecoveryRange } from './FullHistoryCurrentRecoveryRange.js';
 import { FULL_HISTORY_LEDGER_CLOSE_META_TYPED_SHARD_LEDGER_MINIMUM } from '../../../use-cases/ingest-full-history-ledger-close-meta/FullHistoryLedgerCloseMetaShardRanges.js';
 import {
 	fullHistoryLedgerCloseMetaRange,
@@ -30,7 +31,10 @@ export interface FullHistoryLedgerCloseMetaPriorityRangeOptions {
 }
 
 export class TypeOrmFullHistoryLedgerCloseMetaPriorityRangeReader {
-	constructor(private readonly dataSource: Pick<DataSource, 'query'>) {}
+	private readonly recovery: FullHistoryCurrentRecoveryRangeReader | undefined;
+	constructor(private readonly dataSource: Pick<DataSource, 'query'>, recovery?: CurrentRecoveryRange) {
+		this.recovery = recovery === undefined ? undefined : new FullHistoryCurrentRecoveryRangeReader(dataSource, recovery);
+	}
 
 	async readNextHistoricalRange(
 		options: FullHistoryLedgerCloseMetaPriorityRangeOptions
@@ -116,7 +120,8 @@ export class TypeOrmFullHistoryLedgerCloseMetaPriorityRangeReader {
 		);
 		// Selection returns the latest safe end. Older candidates cannot meet a
 		// floor this one misses. Keep the real gap visible during selection.
-		return candidate !== null && candidate.endSequence >= minimumEnd ? candidate : null;
+		if (candidate !== null && candidate.endSequence >= minimumEnd) return candidate;
+		return this.recovery?.read(options) ?? null;
 	}
 }
 

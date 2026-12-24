@@ -8,6 +8,7 @@ import {
 } from '../../../use-cases/ingest-full-history-ledger-close-meta/IngestFullHistoryLedgerCloseMeta.js';
 import { TypeOrmFullHistoryLedgerCloseMetaManifestRepository } from '../../database/full-history-ledger-close-meta/TypeOrmFullHistoryLedgerCloseMetaManifestRepository.js';
 import { TypeOrmFullHistoryLedgerCloseMetaPriorityRangeReader } from '../../database/full-history-ledger-close-meta/TypeOrmFullHistoryLedgerCloseMetaPriorityRangeReader.js';
+import { parseCurrentRecoveryRange } from '../../database/full-history-ledger-close-meta/FullHistoryCurrentRecoveryRange.js';
 import {
 	AnonymousHttpSep54LedgerCloseMetaSource,
 	AnonymousHttpSep54SourceError
@@ -53,6 +54,14 @@ export function composeFullHistoryLedgerCloseMetaService(
 	config: FullHistoryLedgerCloseMetaServiceConfig
 ): FullHistoryLedgerCloseMetaComposition {
 	assertFullHistoryLedgerCloseMetaMemoryEnvelope(config.processingConcurrency);
+	const recovery = parseCurrentRecoveryRange(process.env.FULL_HISTORY_LEDGER_CLOSE_META_RECOVERY_RANGE,
+		config.currentOnlyCapacity?.minimumLedger);
+	if (recovery !== undefined && (!config.prioritizeCurrent || !config.admissionEnabled ||
+		config.pairedCurrentAdmission === undefined || config.currentBulkCommitGuard === undefined ||
+		config.scopedCurrentAttempt !== undefined || config.lastAvailableLedger !== null ||
+		config.cycleLedgerCount !== 128 || config.typedShardLedgerCount !== 128 || config.processingConcurrency !== 1)) {
+		throw new Error('Outage recovery requires the standing paired, pressure-admitted 128-ledger collector');
+	}
 	const dataSource = createFullHistoryLedgerCloseMetaDataSource(config);
 	const databasePool = config.admissionEnabled
 		? typeOrmFullHistoryLedgerCloseMetaDatabasePool(dataSource)
@@ -164,7 +173,7 @@ export function composeFullHistoryLedgerCloseMetaService(
 			typedShardLedgerCount: config.typedShardLedgerCount
 		}),
 		priorityRangeReader:
-			new TypeOrmFullHistoryLedgerCloseMetaPriorityRangeReader(dataSource),
+			new TypeOrmFullHistoryLedgerCloseMetaPriorityRangeReader(dataSource, recovery),
 		storageBudget: new FullHistoryBulkStorageBudget({
 			...(config.currentCapacityAllowance === undefined ? {} : {
 				currentCapacityAllowance: config.currentCapacityAllowance
