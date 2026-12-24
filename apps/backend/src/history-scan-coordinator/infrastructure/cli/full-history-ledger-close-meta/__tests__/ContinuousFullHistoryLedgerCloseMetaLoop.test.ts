@@ -18,6 +18,27 @@ import { performance } from 'node:perf_hooks';
 import { PendingPlanChangedError, type PendingPlan } from '../FullHistoryLedgerCloseMetaPendingPlan.js';
 
 describe('runContinuousFullHistoryLedgerCloseMetaLoop', () => {
+	it('captures an explicitly bounded old outage through the same paired current guards', async () => {
+		const f = fixture(1);
+		usePolicy(f, { cycleLedgerCount: 128, typedShardLedgerCount: 128, currentOnlyCapacity: currentOnlyCapacity() });
+		const reader = new TypeOrmFullHistoryLedgerCloseMetaPriorityRangeReader({
+			query: async <T>(sql: string) => (sql.includes('limit 128') ? [] : [
+				{ startLedger: '1628', endLedger: '10000' }
+			]) as T
+		}, { startLedger: 1500, endLedger: 1627 });
+		f.dependencies.priorityRangeReader = reader;
+		const paired = f.dependencies.pairedCurrentAdmission!;
+		const capacity = jest.fn(paired.assertCapacity);
+		f.dependencies.pairedCurrentAdmission = { ...paired, assertCapacity: capacity };
+		await run(f.config, f.dependencies);
+		expect(f.selected).toEqual([range(1500, 1627)]);
+		expect(capacity).toHaveBeenCalled();
+		expect(f.calls).toContain('capacity');
+		expect(f.calls).toContain('pending-write');
+		expect(f.calls).toContain('conversion-fence');
+		expect(f.calls).not.toContain('admit-history');
+	});
+
 	it.each([false, true])('creates a new durable compact plan with opt-in %s ahead of the old exact selector', async compactNewPlans => {
 		const f = fixture(1);
 		f.config = { ...f.config, compactNewPlans, cycleLedgerCount: 128,

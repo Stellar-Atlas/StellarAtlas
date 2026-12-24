@@ -3,6 +3,7 @@ package backfill
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,75 @@ import (
 	"github.com/stellar/stellar-etl/v2/stellaratlas-hubble/internal/clickhouse"
 	"github.com/stellar/stellar-etl/v2/stellaratlas-hubble/internal/ingestion"
 )
+
+func TestOrdinaryPublisherSelectsEveryCapturedMeasuredOutageBatchAfterAgeOut(t *testing.T) {
+	const first, last uint32 = 66_149_460, 66_155_735
+	const digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	var batches []catalog.Batch
+	cursor := first
+	for index := 0; index < 50; index++ {
+		count := uint32(128)
+		if index == 48 {
+			count = 68
+		}
+		if index == 49 {
+			count = 64
+		}
+		batches = append(batches, currentWorkerTestBatch(fmt.Sprintf("00000000-0000-4000-8000-%012d", index+1), cursor, cursor+count-1, digest))
+		cursor += count
+	}
+	if cursor != last+1 {
+		t.Fatal("capture geometry does not cover the measured 6276 ledgers")
+	}
+	completed := make(map[string]string)
+	io := currentWorkerIO{
+		history: func(context.Context) ([]catalog.Batch, error) { return batches, nil },
+		allStates: func(context.Context) (clickhouse.BatchAdmissionSnapshot, error) {
+			state := emptyCurrentWorkerState()
+			for id, hash := range completed {
+				state.Completed[id] = hash
+			}
+			return state, nil
+		},
+		states: func(_ context.Context, ids []string) (clickhouse.BatchAdmissionSnapshot, error) {
+			state := emptyCurrentWorkerState()
+			for _, id := range ids {
+				if hash, ok := completed[id]; ok {
+					state.Completed[id] = hash
+				}
+			}
+			return state, nil
+		},
+	}
+	var selected *laneSelection
+	var ledgers uint32
+	for index := 0; index < len(batches); index++ {
+		if index%17 == 0 {
+			// Restart with only the durable completed-source snapshot preserved.
+			selected = &laneSelection{claims: newCurrentClaims(), minimum: first}
+			selected.claims.observeTip(last + 100_000)
+		}
+		batch, found, err := selected.next(context.Background(), io)
+		if err != nil || !found {
+			t.Fatalf("ordinary history selection %d: found=%t err=%v", index, found, err)
+		}
+		if batch.StartLedger != first+ledgers || batch.LedgerCount < 64 || batch.LedgerCount > 128 {
+			t.Fatalf("unexpected recovery geometry: %+v", batch)
+		}
+		if _, duplicate := completed[batch.ID]; duplicate {
+			t.Fatal("completed batch selected twice")
+		}
+		completed[batch.ID] = batch.SourceSHA256
+		ledgers += batch.LedgerCount
+		selected.finish(batch)
+	}
+	if ledgers != 6276 || len(completed) != 50 {
+		t.Fatalf("published selection: ledgers=%d batches=%d", ledgers, len(completed))
+	}
+	if _, found, err := selected.next(context.Background(), io); err != nil || found {
+		t.Fatalf("completed recovery was selected again: found=%t err=%v", found, err)
+	}
+}
 
 func TestHistoryCapacityDefersAndResumesSameBatchWithoutBlockingCurrent(t *testing.T) {
 	const digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

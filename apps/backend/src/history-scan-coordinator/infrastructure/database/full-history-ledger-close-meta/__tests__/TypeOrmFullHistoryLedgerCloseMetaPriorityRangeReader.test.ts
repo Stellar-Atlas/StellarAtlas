@@ -3,8 +3,101 @@ import {
 	selectLatestPriorityRange as select,
 	TypeOrmFullHistoryLedgerCloseMetaPriorityRangeReader as Reader
 } from '../TypeOrmFullHistoryLedgerCloseMetaPriorityRangeReader.js';
+import { FullHistoryCurrentRecoveryRangeReader, parseCurrentRecoveryRange } from '../FullHistoryCurrentRecoveryRange.js';
 
 describe('TypeOrmFullHistoryLedgerCloseMetaPriorityRangeReader', () => {
+	it('recovers a fixed outage beyond both age windows and resumes from committed ranges', async () => {
+		const scope = { startLedger: 66_149_460, endLedger: 66_155_735 };
+		const stored: [number, number][] = [[3, scope.startLedger - 1], [scope.endLedger + 1, 66_300_000]];
+		const db = recoveryDatabase(stored);
+		let reader = new Reader(db, scope);
+		const config = { ...options(), maximumLedgerCount: 128, typedShardLedgerCount: 128,
+			minimumPriorityLedger: 66_135_030, minimumPriorityEndLedger: 66_195_905, latestAvailableLedger: 66_200_000 };
+		const selected = [];
+		for (let i = 0; i < 100; i++) {
+			const next = await reader.readNextRange(config);
+			if (next === null) break;
+			expect(await reader.readNextRange(config)).toEqual(next); // Failed attempt did not advance.
+			selected.push(next);
+			stored.push([next.startSequence, next.endSequence]);
+			reader = new Reader(db, scope); // Restart, with only the committed catalog retained.
+		}
+		expect(selected[0]?.startSequence).toBe(scope.startLedger);
+		expect(selected.at(-1)?.endSequence).toBe(scope.endLedger);
+		expect(selected.reduce((count, row) => count + row.ledgerCount, 0)).toBe(6276);
+		expect(selected.map(row => row.ledgerCount)).toEqual([...Array(48).fill(128), 68, 64]);
+		for (const row of selected) expect(row.ledgerCount).toBeGreaterThanOrEqual(64);
+	});
+
+	it('covers the measured 6276-ledger outage when recent recovery meets it from above', async () => {
+		const scope = { startLedger: 66_149_460, endLedger: 66_155_735 };
+		const stored: [number, number][] = [[3, scope.startLedger - 1], [scope.endLedger + 1, 66_300_000]];
+		const config = { ...options(), maximumLedgerCount: 128, typedShardLedgerCount: 128,
+			minimumPriorityLedger: 66_135_030, latestAvailableLedger: 66_200_000 };
+		const low = new FullHistoryCurrentRecoveryRangeReader(recoveryDatabase(stored), scope);
+		const captured = [];
+		for (let turn = 0; turn < 100; turn++) {
+			const next = turn % 2 === 0 ? select({ startSequence: scope.startLedger, endSequence: scope.endLedger },
+				stored.map(([startSequence, endSequence]) => ({ startSequence, endSequence })), config)
+				: await low.read(config);
+			if (next === null) break;
+			expect(next.ledgerCount).toBeGreaterThanOrEqual(64);
+			expect(next.ledgerCount).toBeLessThanOrEqual(128);
+			expect(stored.every(([start, end]) => next.endSequence < start || next.startSequence > end)).toBe(true);
+			stored.push([next.startSequence, next.endSequence]);
+			captured.push(next);
+		}
+		captured.sort((a, b) => a.startSequence - b.startSequence);
+		expect(captured.reduce((sum, row) => sum + row.ledgerCount, 0)).toBe(6276);
+		expect(captured[0]?.startSequence).toBe(scope.startLedger);
+		expect(captured.at(-1)?.endSequence).toBe(scope.endLedger);
+		for (let i = 1; i < captured.length; i++) expect(captured[i]!.startSequence).toBe(captured[i - 1]!.endSequence + 1);
+		expect(await low.read(config)).toBeNull();
+	});
+
+	it('finishes tip work before offering the finite outage range', async () => {
+		const scope = { startLedger: 1500, endLedger: 1627 };
+		const stored: [number, number][] = [[3, 1499], [1628, 9872]];
+		const config = { ...options(), latestAvailableLedger: 10000, minimumPriorityLedger: 1000,
+			minimumPriorityEndLedger: 5905, maximumLedgerCount: 128, typedShardLedgerCount: 128 };
+		const reader = new Reader(recoveryDatabase(stored), scope);
+		expect(await reader.readNextRange(config)).toEqual(range(9873, 10000));
+		stored.push([9873, 10000]);
+		expect(await reader.readNextRange(config)).toEqual(range(1500, 1627));
+		expect(await new Reader(recoveryDatabase(stored)).readNextRange(config)).toBeNull();
+	});
+
+	it('bounds catalog scans to 128 rows and resumes scanning a completed prefix', async () => {
+		const scope = { startLedger: 1000, endLedger: 1000 + 130 * 64 - 1 };
+		const stored: [number, number][] = [[scope.endLedger + 1, 100000]];
+		for (let i = 0; i < 129; i++) stored.push([1000 + i * 64, 1063 + i * 64]);
+		const reader = new Reader(recoveryDatabase(stored), scope);
+		const config = { ...options(), latestAvailableLedger: 100000, minimumPriorityLedger: 1000,
+			minimumPriorityEndLedger: 95905, maximumLedgerCount: 128, typedShardLedgerCount: 128 };
+		expect(await reader.readNextRange(config)).toBeNull();
+		expect(await reader.readNextRange(config)).toEqual(range(scope.endLedger - 63, scope.endLedger));
+	});
+
+	it('does not hide an outage fragment smaller than the existing minimum shard', async () => {
+		const scope = { startLedger: 1500, endLedger: 1627 };
+		const reader = new Reader(recoveryDatabase([[3, 1499], [1563, 10000]]), scope);
+		await expect(reader.readNextRange({ ...options(), latestAvailableLedger: 10000,
+			minimumPriorityLedger: 1000, minimumPriorityEndLedger: 5905,
+			maximumLedgerCount: 128, typedShardLedgerCount: 128 })).rejects.toThrow('below the minimum shard');
+	});
+
+	it.each(['{}', '{"startLedger":1,"endLedger":100}', '{"startLedger":1000,"endLedger":1062}',
+		'{"startLedger":1000,"endLedger":1127,"expiresAt":"later"}', '{"startLedger":1000,"endLedger":4294967296}'])('rejects invalid recovery scope %s', value => {
+		expect(() => parseCurrentRecoveryRange(value, 1000)).toThrow();
+	});
+
+	it('requires an explicit standing-source scope with no age expiry', () => {
+		expect(parseCurrentRecoveryRange(undefined)).toBeUndefined();
+		expect(() => parseCurrentRecoveryRange('{"startLedger":1000,"endLedger":1127}')).toThrow();
+		expect(parseCurrentRecoveryRange('{"startLedger":1000,"endLedger":1127}', 1000))
+			.toEqual({ startLedger: 1000, endLedger: 1127 });
+	});
+
 	it('uses the actual source head, never a stale canonical watermark', async () => {
 		const f = fixture();
 		await expect(f.reader.readNextRange(options())).resolves.toEqual(range(64979075, 64987266));
@@ -135,4 +228,17 @@ function fixture(ranges: readonly (readonly [number, number])[] = []) {
 		ranges.map(([start, end]) => ({ startLedger: String(start), endLedger: String(end) })));
 	return { query, reader: new Reader({ query: async <T>(sql: string, parameters?: unknown[]) =>
 		await query(sql, parameters) as T }) };
+}
+
+function recoveryDatabase(stored: readonly [number, number][]) {
+	return { query: async <T>(sql: string, parameters?: unknown[]) => {
+		const recovery = sql.includes('limit 128');
+		if (recovery) expect(sql).not.toMatch(/17_?280|4096|updated_at|processed_at/);
+		const from = Number(parameters?.[1]), to = Number(parameters?.[2]);
+		const rows = stored.filter(([start, end]) => end >= from && start <= to)
+			.sort((a, b) => a[0] - b[0]);
+		return (recovery ? rows.slice(0, 128) : rows).map(([start, end]) => ({
+			startLedger: String(start), endLedger: String(end)
+		})) as T;
+	} };
 }

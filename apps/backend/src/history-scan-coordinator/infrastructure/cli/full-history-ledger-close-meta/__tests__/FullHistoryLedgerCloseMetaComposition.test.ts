@@ -10,6 +10,31 @@ import {
 } from '../FullHistoryLedgerCloseMetaComposition.js';
 
 describe('FullHistoryLedgerCloseMetaComposition', () => {
+	it('only enables finite outage recovery in the standing paired collector', () => {
+		const key = 'FULL_HISTORY_LEDGER_CLOSE_META_RECOVERY_RANGE';
+		const original = process.env[key];
+		process.env[key] = '{"startLedger":1000,"endLedger":1127}';
+		try {
+			const base = parseFullHistoryLedgerCloseMetaServiceConfig({
+				FULL_HISTORY_LEDGER_CLOSE_META_ENABLED: 'true',
+				FULL_HISTORY_NETWORK_PASSPHRASE: 'Public Global Stellar Network ; September 2015'
+			});
+			expect(() => composeFullHistoryLedgerCloseMetaService(base)).toThrow('standing current source');
+			const config = { ...base, prioritizeCurrent: true, cycleLedgerCount: 128, typedShardLedgerCount: 128,
+				processingConcurrency: 1, currentOnlyCapacity: { minimumLedger: 1000, minimumFreeBytes: 50_000_000_000n },
+				currentBulkCommitGuard: { publisherReadyPath: '/run/publisher-ready' },
+				pairedCurrentAdmission: { bootId: 'abcdabcd-abcd-abcd-abcd-abcdabcdabcd', warehouseReportedPath: '/bulk/warehouse',
+					warehouseMetadataPath: '/run/warehouse', warehouseMetadataInode: 1n, minimumUnreservedBytes: 60_000_000_000n } };
+			expect(() => composeFullHistoryLedgerCloseMetaService(config)).not.toThrow();
+			for (const overrides of [{ admissionEnabled: false }, { prioritizeCurrent: false },
+				{ currentBulkCommitGuard: undefined }, { pairedCurrentAdmission: undefined }, { cycleLedgerCount: 1024 }]) {
+				expect(() => composeFullHistoryLedgerCloseMetaService({ ...config, ...overrides })).toThrow('standing paired');
+			}
+		} finally {
+			if (original === undefined) delete process.env[key]; else process.env[key] = original;
+		}
+	});
+
 	it('retains every migration except the independent feature migrations', () => {
 		const dataSource = createFullHistoryLedgerCloseMetaDataSource({
 			admissionEnabled: false,
