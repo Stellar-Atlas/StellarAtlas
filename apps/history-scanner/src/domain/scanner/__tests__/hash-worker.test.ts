@@ -25,6 +25,34 @@ it('should decode the true close time from a real ledger archive fixture', () =>
 	});
 });
 
+it('verifies the first signed-ms header after Protocol 30 activation', () => {
+	// SDF core_live_001 /ledger/03/e9/7c/ledger-03e97cbf.xdr.gz, frame 26.
+	// Keep the original bytes independent of the SDK under test.
+	const frame = Buffer.from(
+		'YkvWi5creewMfVrRjmxscTOzX5u7lO77JxKSg0xC2wcAAAAeGACm/hP3RO9oilWtG5+nECKtXk7H' +
+			'6X2Lm4TJi4xqjrTCnSBW7GJU7Mklw5j9tAciVnWjzwqGoiIMs5Ww+YAJnQAAAABrBHEbAAAAAAAA' +
+			'AAMAAAGiCVnReAAAAAB2FkDHSNOz6OkEyyuw7M1vdM+wE6AzO2k5/ERJeNp5wQAAAED2So0UenHR' +
+			'JxHD/Z+vI6CMMLXBtd66PKvdAMWiAS8sXe7Omxl0UO7o+3/baT1nb4TeKd2QlRVo0CIIUANgB6sA' +
+			'mHOmN/237NLpvOeWcSBU66hqlc5yTbGH4RYGH8Y8ATMZACu+ZMB9qy6nT8g/IikDxFcFLGXmuprc' +
+			'O4p/GFtYxgPpfJkOoh6z7HlbYQAAZNQXipTuAAABFgAAAABvTJzFAAAAZABMS0AAAAPo46+7OuRh' +
+			'DaGuERrlDybCqY7kQWO5CVY8JQTxuPbEiSHaYEnW6OSofpgxb86mno1LcjQtZFxEPvEwz85nTMbx' +
+			'9lc3UGMbr7DMYbz/ecDvdeCrbmEBRj0jF39vFlXI1LCbfhPHYSaSI6R1Bbe8bdoNa+IbM8Nk2+Tf' +
+			'tzIVsypMv7EAAAAAAAAAAA==',
+		'base64'
+	);
+	expect(processLedgerHeaderHistoryEntryXDR(frame)).toMatchObject({
+		ledger: 65_633_433,
+		protocolVersion: 30,
+		closedAt: '2026-11-23T17:00:11.000Z',
+		previousLedgerHeaderHash: 'GACm/hP3RO9oilWtG5+nECKtXk7H6X2Lm4TJi4xqjrQ=',
+		ledgerHeaderHash: 'YkvWi5creewMfVrRjmxscTOzX5u7lO77JxKSg0xC2wc='
+	});
+	frame[0] ^= 0xff;
+	expect(() => processLedgerHeaderHistoryEntryXDR(frame)).toThrow(
+		'Ledger header history entry hash does not match its header XDR'
+	);
+});
+
 it('rejects a ledger entry whose embedded hash does not match its header', () => {
 	const frame = Buffer.from(
 		firstXdrFrame(path.join(fixturesDir, 'ledger.xdr.gz'))
