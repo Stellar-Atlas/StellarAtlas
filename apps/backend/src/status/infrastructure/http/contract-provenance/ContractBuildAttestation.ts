@@ -70,16 +70,45 @@ function regexEscape(value: string): string {
 const releaseWorkflow =
 	'https://github.com/stellar-expert/soroban-build-workflow/.github/workflows/release.yml@';
 const mainSigner = releaseWorkflow + 'refs/heads/main';
-const reusableSignerRevisions = new Map([
-	[mainSigner, 'fbd0e2c5bbcbcd22439c06b5f1da47e2b27672d4'],
-	[releaseWorkflow + 'refs/tags/v22.8.1', '2ff8e0a5a122981b534bfc76851d26d74905c1cc']
+// Check the revision in the signed certificate, never the current tip of a
+// branch. A GitHub Actions caller can pin the workflow by full commit or tag.
+const reviewedReleases = [
+	['v25.1.0', 'e43b241f114bcf02151c30d61088506c6ad3ae0b'],
+	['v27.0.0', '88068ec50cba931a96436869727ed08edeb76ade'],
+	['v28.1.0', '6b16426dd3a61715ddddf83a2df322a6371fe071']
+] as const;
+const reusableSignerRevisions = new Map<string, readonly string[]>([
+	[mainSigner, [
+		'fbd0e2c5bbcbcd22439c06b5f1da47e2b27672d4',
+		...reviewedReleases.map(([, revision]) => revision)
+	]],
+	[releaseWorkflow + 'refs/tags/v22.8.1', ['2ff8e0a5a122981b534bfc76851d26d74905c1cc']]
 ]);
+for (const [tag, revision] of reviewedReleases) {
+	reusableSignerRevisions.set(releaseWorkflow + revision, [revision]);
+	reusableSignerRevisions.set(releaseWorkflow + 'refs/tags/' + tag, [revision]);
+}
 const fulcioOid = '1.3.6.1.4.1.57264.1.';
+
+function encodedClaim(value: string): Buffer {
+	const utf8 = Buffer.from(value);
+	const length = utf8.length;
+	// Canonical DER includes a long-form length for longer workflow identities.
+	if (length > 0xffff)
+		throw new Error('Reusable certificate claim is too long');
+	const header =
+		length < 128
+			? [0x0c, length]
+			: length < 256
+				? [0x0c, 0x81, length]
+				: [0x0c, 0x82, length >> 8, length & 0xff];
+	return Buffer.concat([Buffer.from(header), utf8]);
+}
 
 function verifyReusableIdentity(
 	certificate: Record<string, unknown>,
 	signer: string,
-	revision: string,
+	revisions: readonly string[],
 	repository: string,
 	caller: string,
 	commit: string,
@@ -93,11 +122,11 @@ function verifyReusableIdentity(
 		: [];
 	// Preserve the existing main workflow's direct self-build behavior. A
 	// tagged self-build must also use that exact tag's approved revision.
-	if (caller === signer && signer !== mainSigner && commit !== revision)
+	if (caller === signer && signer !== mainSigner && !revisions.includes(commit))
 		throw new Error('Tagged signer source revision does not match pin');
 	const expected = {
 		9: signer,
-		10: caller === signer ? commit : revision,
+		10: caller === signer ? [commit] : revisions,
 		12: 'https://github.com/' + repository,
 		13: commit,
 		14: ref,
@@ -111,22 +140,12 @@ function verifyReusableIdentity(
 			const id = record(claim.oid).id;
 			return Array.isArray(id) && id.join('.') === oid;
 		});
-		const utf8 = Buffer.from(value);
 		const bytes = matches[0]?.value;
-		const length = utf8.length;
-		// Canonical DER includes a long-form length for longer workflow identities.
-		if (length > 0xffff)
-			throw new Error('Reusable certificate claim is too long');
-		const header =
-			length < 128
-				? [0x0c, length]
-				: length < 256
-					? [0x0c, 0x81, length]
-					: [0x0c, 0x82, length >> 8, length & 0xff];
+		const allowed = typeof value === 'string' ? [value] : value;
 		if (
 			matches.length !== 1 ||
 			!Buffer.isBuffer(bytes) ||
-			!bytes.equals(Buffer.concat([Buffer.from(header), utf8]))
+			!allowed.some(candidate => bytes.equals(encodedClaim(candidate)))
 		)
 			throw new Error(
 				'Reusable signer certificate does not bind required claim ' + number
@@ -241,8 +260,8 @@ export async function verifyContractBuildAttestation(
 	const verifiedSigner = certificate.subjectAlternativeName;
 	if (typeof verifiedSigner !== 'string')
 		throw new Error('Verified signer does not match build workflow');
-	const revision = reusableSignerRevisions.get(verifiedSigner);
-	if (revision !== undefined) {
+	const revisions = reusableSignerRevisions.get(verifiedSigner);
+	if (revisions !== undefined) {
 		// The same SAN can also be the signer's own direct release workflow.
 		// Never let a reusable invocation of that workflow pass as a direct build.
 		// A run link is optional. If present, require the certificate to bind it too.
@@ -250,7 +269,7 @@ export async function verifyContractBuildAttestation(
 		verifyReusableIdentity(
 			certificate,
 			verifiedSigner,
-			revision,
+			revisions,
 			repository,
 			identity,
 			commit,
