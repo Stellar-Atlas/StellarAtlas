@@ -18,7 +18,7 @@ import { PageHeading } from '@components/layout/page-heading';
 
 export const metadata: Metadata = {
 	title: 'Verified contracts · StellarAtlas',
-	description: 'Find recorded Stellar contract build attestations by C-address or GitHub repository.'
+	description: 'Search signed Stellar contract builds by address, GitHub repository, source commit or Wasm SHA-256.'
 };
 
 async function CatalogueResults({ query }: { readonly query: CatalogueQuery }): Promise<React.JSX.Element> {
@@ -32,7 +32,7 @@ export default async function VerifiedContractsPage({ searchParams }: {
 	return (
 		<main className="shell">
 			<PageHeading eyebrow="Explorer" title="Verified contracts"
-				description="Find the GitHub source and signed build behind an observed Stellar contract."
+				description="Find signed builds for deployed contracts. An attestation links the observed Wasm to a GitHub commit. It is not an independent rebuild."
 				aside={<VerificationLinks />} />
 			<div className={styles.workspace}>
 				<ExplorerEntityNavigation active="verified-contracts" />

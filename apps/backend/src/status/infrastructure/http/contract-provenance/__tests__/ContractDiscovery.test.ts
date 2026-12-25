@@ -1,9 +1,10 @@
-import { StrKey } from '@stellar/stellar-sdk';
+import { Address, Networks, StrKey, xdr } from '@stellar/stellar-sdk';
 import type { EntityManager } from 'typeorm';
 import { runContractDiscovery } from '../ContractDiscoveryJob.js';
 import { ContractCatalogueStore } from '../ContractCatalogueStore.js';
+import { sourceInstances } from '../ContractSourceHints.js';
 import {
-	discoverContracts, emptyDiscovery, planDiscovery, recentContractsQuery
+	deploymentPage, discoverContracts, emptyDiscovery, planDiscovery, recentContractsQuery
 } from '../ContractDiscovery.js';
 import type { ContractProvenance } from '../ContractProvenanceService.js';
 
@@ -29,6 +30,52 @@ it('limits discovery to recent state identifiers and rotates through bounded pag
 	});
 	expect(() => recentContractsQuery(0, 0)).toThrow();
 	expect(() => recentContractsQuery(99, 1024)).toThrow();
+});
+
+it('binds persistent instance XDR to its indexed address and exposes only its Wasm hash', () => {
+	const hash = 'b'.repeat(64);
+	const entry = new xdr.ContractDataEntry({
+		ext: xdr.ExtensionPoint.v0(), contract: new Address(ids[0]!).toScAddress(),
+		key: xdr.ScVal.scvLedgerKeyContractInstance(), durability: xdr.ContractDataDurability.persistent,
+		val: xdr.ScVal.scvContractInstance(new xdr.ScContractInstance({
+			executable: xdr.ContractExecutable.contractExecutableWasm(hash), storage: null
+		}))
+	}).toXDR('base64');
+	expect([...sourceInstances([
+		{ contract_id: ids[1], contract_data_xdr: entry },
+		{ contract_id: ids[2], contract_data_xdr: 'malformed' },
+		{ contract_id: ids[0], contract_data_xdr: entry }
+	])]).toEqual([[ids[0], hash]]);
+});
+
+it('pages completed history across gaps without losing the forward cursor or replaying an old window', async () => {
+	const coverage = { maximumLedger: '50005000', completedRanges: [
+		{ firstLedger: '2', lastLedger: '50000100' },
+		{ firstLedger: '50002000', lastLedger: '50005000' }
+	] };
+	const query = jest.fn().mockResolvedValue({ rows: [] });
+	const warehouse = { catalog: jest.fn().mockResolvedValue({ coverage }), query };
+	const screen = jest.fn(async () => [] as string[]);
+	const first = await deploymentPage(warehouse, emptyDiscovery, Networks.PUBLIC, screen);
+	expect(first.next).toMatchObject({
+		deployments: { first: 50005001 }, older: { first: 50002953, last: 50003976 }, scanOlder: true
+	});
+	coverage.maximumLedger = '50005064';
+	query.mockResolvedValueOnce({ rows: ids.slice(0, 32).map(contract_id => ({ contract_id })) });
+	const history = await deploymentPage(warehouse, { ...emptyDiscovery, ...first.next }, Networks.PUBLIC, screen);
+	expect(query.mock.calls[1]?.[0]).toMatchObject({
+		limit: 32, offset: 0, select: ['contract_id', 'contract_data_xdr'],
+		filters: expect.arrayContaining([{ field: 'ledger_entry_change', operator: 'in', values: [0, 1, 4] }])
+	});
+	expect(history.next).toMatchObject({ older: { first: 50002953, last: 50003976, offset: 32 } });
+	const tip = await deploymentPage(warehouse, { ...emptyDiscovery, ...history.next }, Networks.PUBLIC, screen);
+	expect(tip.next).toMatchObject({ deployments: { first: 50005065 }, scanOlder: true });
+	const resume = await deploymentPage(warehouse, { ...emptyDiscovery, ...tip.next }, Networks.PUBLIC, screen);
+	expect(query.mock.calls[3]?.[0]).toMatchObject({ offset: 32, filters: query.mock.calls[1]?.[0].filters });
+	expect(resume.next).toMatchObject({ older: { first: 50002000, last: 50002952, offset: 0 } });
+	const gap = await deploymentPage(warehouse, { ...emptyDiscovery, ...resume.next }, Networks.PUBLIC, screen);
+	expect(gap.next).toMatchObject({ older: { first: 50000000, last: 50000100, offset: 0 } });
+	expect(query).toHaveBeenCalledTimes(5);
 });
 
 it('dry-runs only observed, unique, validated IDs and expires yesterday’s checks', () => {
@@ -114,6 +161,37 @@ function verified(contractId: string): ContractProvenance {
 		}
 	};
 }
+
+it('only queues screened leads, checks current evidence and never checkpoints a failed source lookup', async () => {
+	const lease = { revision: '8', state: { ...emptyDiscovery, offset: 96 } };
+	const query = jest.fn(async (sql: string, _args?: unknown[]) =>
+		sql.startsWith('INSERT') ? [lease] : sql.startsWith('WITH saved') ? [{ revision: '8' }] : []);
+	const manager = {
+		transaction: (work: (tx: { query: typeof query }) => Promise<unknown>) => work({ query })
+	} as unknown as EntityManager;
+	const catalog = jest.fn().mockResolvedValue({ coverage: { maximumLedger: '5000' } });
+	const rows = ids.slice(0, 7).map(contract_id => ({ contract_id }));
+	const sourceCandidates = jest.fn().mockRejectedValueOnce(new Error('RPC unavailable'))
+		.mockResolvedValue(ids.slice(1, 6));
+	const observe = jest.fn();
+	const checkForDiscovery = jest.fn(async (id: string): Promise<ContractProvenance> =>
+		id === ids[1] ? { ...verified(id), ledgerEvidence: 'configured_rpc_archived_observation' } : verified(id));
+	const config = {
+		manager, network, scopedRpc: false, warehouse: { catalog, query: jest.fn().mockResolvedValue({ rows }) },
+		catalogue: { observe }, verifier: { sourceCandidates, checkForDiscovery, discoveryDelayMs: 0 }
+	};
+	await expect(runContractDiscovery(config)).rejects.toThrow('RPC unavailable');
+	expect(query.mock.calls.find(([sql]) => sql.startsWith('WITH saved'))).toBeUndefined();
+	expect(checkForDiscovery).not.toHaveBeenCalled();
+	await runContractDiscovery(config);
+	expect(sourceCandidates).toHaveBeenCalledWith(rows);
+	expect(checkForDiscovery.mock.calls.map(([id]) => id)).toEqual(ids.slice(1, 5));
+	expect(observe.mock.calls.map(([item]) => item.contractId)).toEqual(ids.slice(2, 5));
+	const saved = query.mock.calls.find(([sql]) => sql.startsWith('WITH saved'));
+	expect(JSON.parse(String(saved?.[1]?.[2]))).toMatchObject({
+		deployments: { first: 5001 }, queue: [ids[5]], offset: 96
+	});
+});
 
 it.each(['expired', 'current', 'write-failed'])(
 	'fences the catalogue and checkpoint together: %s', async outcome => {

@@ -1,4 +1,5 @@
 import {
+	catalogueHashKind,
 	catalogueInputLimit,
 	contractCatalogueNetwork,
 	contractVerificationGuidePath,
@@ -25,9 +26,9 @@ export function VerifiedContractFilters({ query }: {
 		<section className={entity.panel} aria-label="Search verified contracts">
 			<form className={styles.filters} action={verifiedContractsPath} method="get">
 				<label>
-					<span>Contract address or GitHub repository</span>
+					<span>Contract address, GitHub repository, source commit or Wasm SHA-256</span>
 					<input type="search" name="q" defaultValue={query?.q ?? ''} maxLength={catalogueInputLimit}
-						placeholder="C-address or owner/repo" aria-describedby="catalogue-help"
+						placeholder="C-address, owner/repo or full hash" aria-describedby="catalogue-help"
 						autoCapitalize="none" spellCheck={false} autoComplete="off" />
 				</label>
 				<label>
@@ -40,7 +41,8 @@ export function VerifiedContractFilters({ query }: {
 			</form>
 			<div className={styles.help}>
 				<p id="catalogue-help" className={entity.muted}>
-					Paste a full C-address or GitHub repository URL, or type an owner/repo prefix.
+					Paste a full C-address, GitHub repository or commit URL, or type an owner/repo prefix.
+					Use 40 hex characters for a commit or 64 for a Wasm hash.
 				</p>
 				{query && (query.q || query.cursor || query.limit !== 25) && (
 					<a href={verifiedContractsPath}>Clear filters</a>
@@ -48,7 +50,7 @@ export function VerifiedContractFilters({ query }: {
 			</div>
 			{!query && (
 				<p role="alert" className={entity.error}>
-					Invalid search or page link. Enter a full contract address or a GitHub owner/repository prefix, or{' '}
+					Invalid search or page link. Check the address, repository or full hash, or{' '}
 					<a href={verifiedContractsPath}>start at the first page</a>.
 				</p>
 			)}
@@ -92,6 +94,7 @@ function VerifiedContractRow({ row, mainnet, origin, query }: {
 	const ledgerLabel = row.observedLedger.toLocaleString('en-US');
 	const { source } = row;
 	const repository = source.repository.toLowerCase();
+	const filter = (q: string) => verifiedContractsHref({ q, limit: query.limit, cursor: null });
 	return (
 		<li className={styles.row}>
 			<div className={styles.rowHead}>
@@ -106,22 +109,27 @@ function VerifiedContractRow({ row, mainnet, origin, query }: {
 				<span>Checked <LocalDateTime dateTime={row.checkedAt} /></span>
 			</p>
 			<div className={styles.links}>
+				{mainnet && <a href={detail}>Check this build</a>}
 				<a href={source.url} rel="noreferrer">Source <code>{source.commit.slice(0, 8)}</code></a>
 				{source.workflow && <a href={source.workflow} rel="noreferrer">Workflow</a>}
 				{source.run && <a href={source.run} rel="noreferrer">Build run</a>}
 				{source.attestation && <a href={source.attestation} rel="noreferrer">Attestation JSON</a>}
 				{query.q !== repository && (
-					<a href={verifiedContractsHref({ q: repository, limit: query.limit, cursor: null })}>
+					<a href={filter(repository)}>
 						Filter by repository prefix
 					</a>
 				)}
 			</div>
-			<details className={styles.hashes}>
+			<details className={styles.hashes} open={catalogueHashKind(query.q) !== null}>
 				<summary>Full commit and Wasm hash</summary>
 				<dl className={styles.identities}>
 					<div><dt>Source commit</dt><dd><code>{source.commit}</code></dd></div>
 					<div><dt>Wasm SHA-256</dt><dd><code>{row.wasmSha256}</code></dd></div>
 				</dl>
+				<div className={styles.links}>
+					{query.q !== source.commit && <a href={filter(source.commit)}>Same source commit</a>}
+					{query.q !== row.wasmSha256 && <a href={filter(row.wasmSha256)}>Same Wasm hash</a>}
+				</div>
 			</details>
 		</li>
 	);
@@ -135,26 +143,28 @@ function VerifiedContractRows({ catalogue, query }: {
 	const firstPage = verifiedContractsHref({ ...query, cursor: null });
 	const mainnet = catalogue.networkPassphrase === publicNetworkPassphrase;
 	const { items, nextCursor } = catalogue;
+	const hashKind = catalogueHashKind(query.q);
 	const unchecked = mainnet && !items.length && !query.cursor && isContractAccount(query.q)
 		? withExplorerReturnTo('/explorer/contracts/' + query.q, origin) + '#build-provenance'
 		: null;
 	return (
 		<section className={entity.panel} aria-labelledby="verified-contract-results">
 			<header className={styles.resultsHead}>
-				<h2 id="verified-contract-results">Catalogue results</h2>
+				<h2 id="verified-contract-results">{hashKind === 'commit' ? 'Exact commit across repositories'
+					: hashKind === 'wasm' ? 'Exact Wasm hash' : 'Catalogue results'}</h2>
 				<span className={styles.network}>{contractCatalogueNetwork(catalogue.networkPassphrase)}</span>
 			</header>
 			<p className={entity.muted}>
 				This catalogue lists build attestations, not every contract on the network.
-				Each signed build matched the Wasm observed via RPC at that ledger.
-				Contracts can change. Attestations do not prove ownership or safety.
+				Each match reflects the RPC observation at the listed ledger. Contracts can change.
+				Attestations do not prove ownership or safety.
 			</p>
 			{!mainnet && <p className={entity.muted}>Contract and ledger detail links are available for Mainnet records only.</p>}
 			{items.length ? (
 				<>
 					<ul className={styles.evidence} aria-label="Evidence for all results">
 						<li>{items.length + (items.length === 1 ? ' contract' : ' contracts') + ' on this page'}</li>
-						<li>Source reproduction: <strong>Not assessed</strong></li>
+						<li>Source reproduction (independent rebuild): <strong>Not assessed</strong></li>
 						<li>Security audit: <strong>Not assessed</strong></li>
 					</ul>
 					<RepositoryFilters items={items} query={query} />
@@ -168,8 +178,10 @@ function VerifiedContractRows({ catalogue, query }: {
 			)}
 			{!items.length && !query.cursor && !isContractAccount(query.q) && (query.q || mainnet) && (
 				<p className={entity.muted}>
-					{query.q && <>Try a shorter GitHub owner prefix or <a href={verifiedContractsPath}>browse all recorded builds</a>. </>}
-					{mainnet && <>For public names and domains, search the <a href="/explorer/address-directory">address directory</a>.</>}
+					{hashKind ? <>Check the full hash or search by contract address. </> :
+						query.q && <>Try a shorter GitHub owner prefix. </>}
+					{query.q && <a href={verifiedContractsPath}>Browse all recorded builds</a>}
+					{mainnet && !hashKind && <> For public names and domains, search the <a href="/explorer/address-directory">address directory</a>.</>}
 				</p>
 			)}
 			{unchecked && (

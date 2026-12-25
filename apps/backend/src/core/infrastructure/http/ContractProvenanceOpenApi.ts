@@ -41,7 +41,7 @@ export const contractProvenancePaths: Record<string, unknown> = {
 					name: 'q',
 					in: 'query',
 					description:
-						'Printable ASCII, trimmed before matching. Omit or leave empty to browse. A checksum-valid Stellar C-address selects one contract. Otherwise, search by case-insensitive GitHub owner or owner/repository prefix. The owner is 1–39 ASCII letters, digits or hyphens and begins with a letter or digit. After an optional slash, use up to 100 ASCII letters, digits, dots, underscores or hyphens.',
+						'Printable ASCII, trimmed before matching. Omit or leave empty to browse. A checksum-valid Stellar C-address selects one contract. A full Wasm SHA-256 (64 hexadecimal digits) or Git commit (40 hexadecimal digits) selects every matching contract, ordered by contract ID. Otherwise, search by case-insensitive GitHub owner or owner/repository prefix. The owner is 1–39 ASCII letters, digits or hyphens and begins with a letter or digit. After an optional slash, use up to 100 ASCII letters, digits, dots, underscores or hyphens.',
 					schema: { type: 'string', maxLength: 140, pattern: '^[ -~]*$' }
 				},
 				{
