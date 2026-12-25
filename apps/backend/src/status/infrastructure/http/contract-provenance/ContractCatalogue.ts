@@ -30,6 +30,7 @@ export interface ContractCataloguePage {
 type CatalogueFilter =
 	| { readonly kind: 'all' }
 	| { readonly kind: 'contract'; readonly contractId: string }
+	| { readonly kind: 'wasm' | 'commit'; readonly digest: string }
 	| { readonly kind: 'repository'; readonly prefix: string };
 
 interface CataloguePosition {
@@ -76,6 +77,10 @@ export function readCatalogueQuery(
 	if (!input) filter = { kind: 'all' };
 	else if (input.length === 56 && StrKey.isValidContract(input))
 		filter = { kind: 'contract', contractId: input };
+	else if (/^[a-f0-9]{64}$/.test(prefix))
+		filter = { kind: 'wasm', digest: prefix };
+	else if (/^[a-f0-9]{40}$/.test(prefix))
+		filter = { kind: 'commit', digest: prefix };
 	else if (repositoryPrefix.test(prefix))
 		filter = { kind: 'repository', prefix };
 	else return null;
@@ -118,7 +123,7 @@ function decodePosition(
 			!StrKey.isValidContract(contractId)
 		)
 			return null;
-		if (filter.kind === 'all')
+		if (filter.kind !== 'repository')
 			return repositoryKey === null ? { contractId, repositoryKey } : null;
 		if (
 			typeof repositoryKey !== 'string' ||

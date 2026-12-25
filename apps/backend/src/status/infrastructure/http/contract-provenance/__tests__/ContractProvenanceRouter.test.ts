@@ -58,6 +58,14 @@ it('binds catalogue continuation to the normalized filter and configured network
 	await request(express().use('/v1', contractCatalogueRouter('network two', { list })))
 		.get(route).query({ q: 'example/con', cursor }).expect(400);
 	expect(list).toHaveBeenCalledTimes(2);
+	for (const [kind, digest] of [['wasm', item.wasmSha256], ['commit', item.build.record.commit]] as const) {
+		const response = await request(app).get(route).query({ q: digest.toUpperCase() }).expect(200);
+		expect(list.mock.calls.at(-1)?.[0].filter).toEqual({ kind, digest });
+		const page = { q: digest, cursor: response.body.nextCursor };
+		await request(app).get(route).query(page).expect(200);
+		expect(list.mock.calls.at(-1)?.[0].after).toEqual({ contractId, repositoryKey: null });
+		await request(app).get(route).query({ ...page, q: '1'.repeat(digest.length) }).expect(400);
+	}
 	expect(fetchRpc).not.toHaveBeenCalled();
 });
 

@@ -82,6 +82,43 @@ test('keeps a shared cursor scoped to its filter and lets users start at the fir
 	expect(html).not.toContain('name="cursor"');
 });
 
+test('searches full commits and Wasm hashes across the catalogue and preserves paging', async () => {
+	for (const [q, normalized] of [
+		[commit.toUpperCase(), commit], ['https://github.com/Example/Build/commit/' + commit, commit],
+		['https://github.com/Example/Build/tree/' + commit + '/', commit],
+		[digest, digest], ['SHA256:' + digest.toUpperCase(), digest]
+	] as const) {
+		fetchMock.mockResolvedValueOnce(reply([item(first, 'Example/Build'), item(second, 'Other/Fork')], 'next'));
+		const html = await render({ q, limit: '10', cursor: 'current' });
+		expect(fetchMock.mock.calls.at(-1)?.[0]).toBe('https://atlas.invalid/v1/contracts/catalogue?q=' + normalized + '&limit=10&cursor=current');
+		expect(html).toContain(normalized === commit ? 'Exact commit across repositories' : 'Exact Wasm hash');
+		expect(html).toMatch(/<details[^>]* open=""/);
+		expect(html).toContain('href="/explorer/verified-contracts?q=' + normalized + '&amp;limit=10&amp;cursor=next"');
+		expect(html).toContain('href="/explorer/verified-contracts?q=' + (normalized === commit ? digest : commit) + '&amp;limit=10"');
+		expect(html).toContain('Check this build');
+		expect(html).toContain('It is not an independent rebuild');
+		expect(html).toContain('2 contracts on this page');
+	}
+	expect(fetchMock).toHaveBeenCalledTimes(5);
+});
+
+test('rejects wrong identities and malformed hashes without treating them as empty results', async () => {
+	for (const q of ['sha256:' + commit, digest + '0', 'https://github.com/example/repo/commit/' + digest]) {
+		expect(await render({ q })).toContain('Invalid search or page link');
+	}
+	expect(fetchMock).not.toHaveBeenCalled();
+	for (const q of ['c'.repeat(40), 'd'.repeat(64), second]) {
+		fetchMock.mockResolvedValueOnce(reply([item(first, 'Example/Build')]));
+		const html = await render({ q });
+		expect(html).toContain('catalogue is unavailable');
+		expect(html).not.toContain(first);
+	}
+	fetchMock.mockResolvedValueOnce(reply());
+	const empty = await render({ q: digest });
+	expect(empty).toContain('Check the full hash or search by contract address');
+	expect(empty).not.toContain('shorter GitHub owner prefix');
+});
+
 test('separates an empty exact-address result, an expired page link and a service outage', async () => {
 	fetchMock.mockResolvedValueOnce(reply());
 	const missing = await render({ q: first.toLowerCase() });

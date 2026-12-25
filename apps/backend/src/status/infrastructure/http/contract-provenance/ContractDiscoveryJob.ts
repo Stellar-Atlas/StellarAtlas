@@ -4,7 +4,7 @@ import { catalogueNetworkKey } from './ContractCatalogue.js';
 import type { ContractCatalogueStore } from './ContractCatalogueStore.js';
 import type { ContractProvenance, ContractProvenanceService } from './ContractProvenanceService.js';
 import {
-	discoverContracts, emptyDiscovery, recentContracts, type DiscoveryState
+	deploymentPage, discoverContracts, emptyDiscovery, recentContracts, type DiscoveryState
 } from './ContractDiscovery.js';
 
 interface DiscoveryJobConfig {
@@ -13,7 +13,8 @@ interface DiscoveryJobConfig {
 	readonly network: string;
 	readonly scopedRpc: boolean;
 	readonly catalogue: Pick<ContractCatalogueStore, 'observe'>;
-	readonly verifier: Pick<ContractProvenanceService, 'checkForDiscovery' | 'discoveryDelayMs'>;
+	readonly verifier: Pick<ContractProvenanceService, 'checkForDiscovery' | 'discoveryDelayMs'>
+		& Partial<Pick<ContractProvenanceService, 'sourceCandidates'>>;
 }
 
 // Hold a connection only during claim/checkpoint, never over warehouse, RPC or
@@ -45,10 +46,24 @@ export async function runContractDiscovery(config: DiscoveryJobConfig): Promise<
 	if (!lease) return;
 	// Stage at most one tick in memory. No connection is held during the checks.
 	const accepted: ContractProvenance[] = [];
+	let cursors: Pick<DiscoveryState, 'deployments' | 'older' | 'scanOlder'> | undefined;
+	let activityOffset = lease.state.offset;
 	const result = await discoverContracts(lease.state, {
 		...config,
 		catalogue: { observe: async value => { accepted.push(value); } },
-		load: offset => recentContracts(config.warehouse, offset)
+		load: async offset => {
+			if (config.scopedRpc || !config.verifier.sourceCandidates)
+				return recentContracts(config.warehouse, offset);
+			const page = await deploymentPage(config.warehouse, lease.state, config.network,
+				rows => config.verifier.sourceCandidates!(rows));
+			cursors = page.next;
+			if (page.ids.length) return page.ids;
+			// Only fill this tick's spare capacity. A backlog of unscreened
+			// activity should not postpone checking the next deployments.
+			const sample = await recentContracts(config.warehouse, offset);
+			activityOffset = sample.length > 4 ? (offset + 4) % 1024 : 0;
+			return sample.slice(0, 4);
+		}
 	});
 	await transaction(config.manager, async tx => {
 		// Fence both side effects. A stale lease must not write observations;
@@ -60,7 +75,9 @@ export async function runContractDiscovery(config: DiscoveryJobConfig): Promise<
 				WHERE network_key = $1 AND revision = $2 AND resume_at > clock_timestamp()
 				RETURNING revision
 			) SELECT revision::text FROM saved`,
-			[key, lease.revision, JSON.stringify(result.state), result.delayMs]
+			[key, lease.revision, JSON.stringify(cursors
+				? { ...result.state, ...cursors, offset: activityOffset }
+				: result.state), result.delayMs]
 		);
 		if (!saved.length) throw new Error('Discovery lease expired');
 		for (const value of accepted) await config.catalogue.observe(value, tx);

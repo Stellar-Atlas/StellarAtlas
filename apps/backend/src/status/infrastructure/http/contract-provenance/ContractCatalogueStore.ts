@@ -96,8 +96,12 @@ export class ContractCatalogueStore {
 						')'
 				);
 			order = 'repository_key, contract_id';
-		} else if (after) {
-			conditions.push('contract_id > ' + bind(after.contractId));
+		} else {
+			if (filter.kind === 'wasm')
+				conditions.push('wasm_sha256 = ' + bind(filter.digest));
+			if (filter.kind === 'commit')
+				conditions.push("(build_record ->> 'commit') = " + bind(filter.digest));
+			if (after) conditions.push('contract_id > ' + bind(after.contractId));
 		}
 		const take = bind(limit + 1);
 		const rows = await this.manager.transaction(async (manager) => {

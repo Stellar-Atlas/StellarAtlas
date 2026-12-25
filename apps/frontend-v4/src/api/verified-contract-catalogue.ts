@@ -9,13 +9,17 @@ const defaultLimit = 25;
 const maxLimit = 50;
 export const catalogueQueryLimit = 140;
 const githubPrefix = 'https://github.com/';
-export const catalogueInputLimit = githubPrefix.length + catalogueQueryLimit + 1;
+export const catalogueInputLimit = githubPrefix.length + catalogueQueryLimit + '/commit/'.length + 40 + 1;
 const repoOwner = '[a-z0-9][a-z0-9-]{0,38}';
 const repositoryPrefix = new RegExp('^' + repoOwner + '(?:/[a-z0-9._-]{0,100})?$', 'i');
 const repositoryName = new RegExp('^' + repoOwner + '/[a-z0-9._-]{1,100}$', 'i');
 const cursorPattern = /^[a-zA-Z0-9_-]{1,512}$/;
 const sha256 = /^[a-f0-9]{64}$/;
 const gitCommit = /^[a-f0-9]{40}$/;
+
+export function catalogueHashKind(q: string): 'commit' | 'wasm' | null {
+	return gitCommit.test(q) ? 'commit' : sha256.test(q) ? 'wasm' : null;
+}
 
 export type CatalogueQuery = {
 	readonly q: string;
@@ -54,12 +58,18 @@ export function parseCatalogueQuery(params: CatalogueSearchParams): CatalogueQue
 		(cursor !== undefined && (typeof cursor !== 'string' || !cursorPattern.test(cursor)))) return null;
 	let term = q.trim();
 	if (term.toLowerCase().startsWith(githubPrefix)) {
-		term = term.slice(githubPrefix.length).replace(/\/$/, '');
-		if (!repositoryName.test(term) || /\/\.{1,2}$/.test(term)) return null;
+		const path = term.slice(githubPrefix.length).replace(/\/$/, '');
+		const revision = /^([^/]+\/[^/]+)\/(?:tree|commit)\/([a-f0-9]{40})$/i.exec(path);
+		const repo = revision?.[1] ?? path;
+		if (!repositoryName.test(repo) || /\/\.{1,2}$/.test(repo)) return null;
+		// Pasted commit URLs search by revision across repositories, including forks.
+		term = revision?.[2] ?? repo;
+	} else if (/^sha256:[a-f0-9]{64}$/i.test(term)) {
+		term = term.slice(7);
 	}
 	if (term.length > catalogueQueryLimit) return null;
 	const exact = isContractAccount(term.toUpperCase());
-	if (term && !exact && !repositoryPrefix.test(term)) return null;
+	if (term && !exact && !catalogueHashKind(term.toLowerCase()) && !repositoryPrefix.test(term)) return null;
 	return { q: exact ? term.toUpperCase() : term.toLowerCase(), limit: Number(limit), cursor: cursor ?? null };
 }
 
@@ -141,11 +151,14 @@ export function parseContractCatalogue(value: unknown, query: CatalogueQuery): C
 			nextCursor === query.cursor || source.length === 0))) return null;
 	const items: ContractCatalogueItem[] = [];
 	const ids = new Set<string>();
+	const hashKind = catalogueHashKind(query.q);
 	const exact = isContractAccount(query.q);
 	for (const value of source) {
 		const row = parseCatalogueItem(value);
-		if (!row || ids.has(row.contractId) || (query.q && (exact
-			? row.contractId !== query.q : !row.source.repository.toLowerCase().startsWith(query.q)))) return null;
+		if (!row || ids.has(row.contractId)) return null;
+		const identity = exact ? row.contractId : hashKind === 'commit' ? row.source.commit
+			: hashKind === 'wasm' ? row.wasmSha256 : null;
+		if (identity !== null ? identity !== query.q : !row.source.repository.toLowerCase().startsWith(query.q)) return null;
 		ids.add(row.contractId);
 		items.push(row);
 	}

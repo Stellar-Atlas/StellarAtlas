@@ -1,4 +1,5 @@
-import { StrKey } from '@stellar/stellar-sdk';
+import { Networks, StrKey } from '@stellar/stellar-sdk';
+import type { HubbleLedgerCoverage } from '../HubbleLedgerCoverage.js';
 import type { HubbleQuery, HubbleWarehouse } from '../HubbleWarehouseContracts.js';
 import { projectCatalogueItem } from './ContractCatalogue.js';
 import type { ContractCatalogueStore } from './ContractCatalogueStore.js';
@@ -9,7 +10,16 @@ const day = 1440 * minute;
 const pageSize = 32;
 const perTick = 4;
 
+interface DeploymentWindow {
+	readonly first: number;
+	readonly last: number;
+	readonly offset: number;
+}
+
 export interface DiscoveryState {
+	readonly deployments?: DeploymentWindow;
+	readonly older?: DeploymentWindow;
+	readonly scanOlder?: boolean;
 	readonly offset: number;
 	readonly queue: readonly string[];
 	readonly seen: Readonly<Record<string, number>>;
@@ -59,6 +69,65 @@ export async function recentContracts(
 	return result.rows.slice(0, pageSize).map(row => row.contract_id);
 }
 
+// History is a rotating sample, not proof of coverage. Skip unpublished gaps,
+// then revisit them on the next sweep. The mainnet lookback is a policy bound
+// so empty pre-contract years don't delay each restart of the sweep.
+function olderWindow(coverage: HubbleLedgerCoverage, before: number, network: string) {
+	const floor = network === Networks.PUBLIC ? 50_000_000 : 2;
+	const range = coverage.completedRanges?.findLast(r =>
+		Number(r.firstLedger) < before && Number(r.lastLedger) >= floor);
+	if (!range) return;
+	const last = Math.min(before - 1, Number(range.lastLedger));
+	const first = Math.max(floor, Number(range.firstLedger), last - 1023);
+	if (first <= last) return { first, last, offset: 0 };
+}
+
+// Interleave one older page with one forward page. Freeze each window until
+// its last row; the existing lease commits both cursors and pending IDs together.
+export async function deploymentPage(
+	warehouse: Pick<HubbleWarehouse, 'catalog' | 'query'>,
+	state: DiscoveryState,
+	network: string,
+	screen: (rows: readonly Record<string, unknown>[]) => Promise<string[]>
+) {
+	const { coverage } = await warehouse.catalog();
+	const maximum = Number(coverage.maximumLedger);
+	if (!Number.isSafeInteger(maximum) || maximum < 2 || maximum > 0xffffffff)
+		throw new Error('Invalid deployment maximum');
+	const forward = state.deployments ?? { first: Math.max(2, maximum - 1023), last: maximum, offset: 0 };
+	const older = state.older ?? olderWindow(coverage, forward.first, network);
+	const history = state.scanOlder || forward.first > maximum ? older : undefined;
+	if (!history && forward.first > maximum) return { ids: [], next: {} };
+	const { first, last, offset } = history ?? (forward.last >= forward.first
+		? forward : { ...forward, last: Math.min(forward.first + 1023, maximum) });
+	if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 2 || last < first ||
+		last > maximum || last - first > 1023 || !Number.isSafeInteger(offset) || offset < 0)
+		throw new Error('Invalid deployment window');
+	const result = await warehouse.query({
+		dataset: 'contract_data', select: ['contract_id', 'contract_data_xdr'],
+		filters: [
+			{ field: '_ledger_sequence', operator: 'gte', value: first },
+			{ field: '_ledger_sequence', operator: 'lte', value: last },
+			{ field: 'contract_key_type', value: 'ScValTypeScvLedgerKeyContractInstance' },
+			{ field: 'contract_durability', value: 'ContractDataDurabilityPersistent' },
+			// A creation may be in a publication gap. Historic updates and
+			// restores also carry the address-bound executable, unlike deletion.
+			{ field: 'ledger_entry_change', operator: 'in', values: history ? [0, 1, 4] : [0] },
+			{ field: 'deleted', value: false }
+		],
+		orderBy: ['_ledger_sequence', '_batch_id', '_row_number'].map(field => ({
+			field, direction: 'asc' as const
+		})),
+		offset, limit: pageSize
+	});
+	const ids = await screen(result.rows);
+	const more = result.rows.length === pageSize ? { first, last, offset: offset + pageSize } : undefined;
+	const next = history
+		? { deployments: forward, older: more ?? olderWindow(coverage, first, network), scanOlder: false }
+		: { deployments: more ?? { first: last + 1, last, offset: 0 }, older, scanOlder: true };
+	return { ids, next };
+}
+
 // Read-only planning also supports a dry run without constructing an RPC client.
 export function planDiscovery(
 	state: DiscoveryState, observed: readonly unknown[], now = Date.now()
@@ -71,7 +140,7 @@ export function planDiscovery(
 	const queue = [...new Set([...state.queue, ...candidates])]
 		.filter(id => address(id) && !Object.hasOwn(seen, id)).slice(0, pageSize);
 	return {
-		seen, queue, failures: state.failures,
+		...state, seen, queue,
 		offset: state.queue.length ? state.offset : page.length === pageSize ? (state.offset + pageSize) % 1024 : 0
 	};
 }

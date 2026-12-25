@@ -12,6 +12,7 @@ import {
 	type ContractBuildRecord
 } from './ContractBuildAttestation.js';
 import { readContractCode, ContractRpcUnavailable } from './ContractRpcCode.js';
+import { readCodeSources, sourceInstances } from './ContractSourceHints.js';
 import { readContractWasmMetadata } from './ContractWasmMetadata.js';
 import { readNativeHistoricalProvenance } from './NativeHistoricalProvenanceRpc.js';
 import type { ScopedProvenanceRpc } from './ScopedProvenanceRpc.js';
@@ -76,6 +77,14 @@ export class ContractProvenanceService {
 
 	get discoveryDelayMs(): number {
 		return Math.max(0, this.discoveryResumeAt - Date.now());
+	}
+
+	async sourceCandidates(rows: readonly Record<string, unknown>[]): Promise<string[]> {
+		if (!this.rpc || this.scopedRpc) throw new ContractRpcUnavailable('Native RPC required');
+		const links = sourceInstances(rows);
+		const hints = await readCodeSources(this.rpc, [...new Set(links.values())]);
+		const candidates = new Set(hints.filter(h => h.repository).map(h => h.hash));
+		return [...links].filter(([, hash]) => candidates.has(hash)).map(([id]) => id);
 	}
 
 	// The scheduler awaits storage separately so it never checkpoints a dropped write.
