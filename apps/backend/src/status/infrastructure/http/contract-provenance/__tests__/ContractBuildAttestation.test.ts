@@ -214,6 +214,20 @@ describe('authenticated reusable release workflow binding', () => {
 			.rejects.toThrow('signer');
 	});
 
+	it('only accepts reviewed revisions for immutable, tagged and branch workflow calls', async () => {
+		const revision = '88068ec50cba931a96436869727ed08edeb76ade';
+		for (const workflowRef of [revision, 'refs/tags/v27.0.0', signerRef]) {
+			const san = workflowIdentity(signerRepo, workflowRef);
+			const fields = { ...claims, 9: san, 10: revision };
+			const input = bundle(hash, caller);
+			await expect(verifyContractBuildAttestation(input, caller, hash, signature(san, fields)))
+				.resolves.toMatchObject({ repository: caller, commit });
+			await expect(verifyContractBuildAttestation(input, caller, hash,
+				signature(san, { ...fields, 10: 'a'.repeat(40) })))
+				.rejects.toThrow('required claim 10');
+		}
+	});
+
 	it('never falls through to direct verification for either reusable SAN', async () => {
 		for (const workflowRef of [signerRef, taggedRef]) {
 			await expect(verifyContractBuildAttestation(
