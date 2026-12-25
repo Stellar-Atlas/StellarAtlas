@@ -8,18 +8,21 @@ import {
 	publicArchiveRootIdentity,
 	type ArchiveRadarResponse
 } from 'shared';
-import type { PublicKnownArchiveEvidence } from '@domain/known-archive-evidence';
+import type { KnownArchiveEvidenceViewState } from './use-known-archive-evidence';
 import { radarArchiveReportUrl } from '@domain/radar-links';
 import { buildBrowserApiUrl } from '@api/browser-client';
 
-type FailurePage = PublicKnownArchiveEvidence['remoteFailures'];
+type FindingsView = Pick<
+	KnownArchiveEvidenceViewState['failures'],
+	'remotePage' | 'remotePageIndex' | 'isLoading' | 'error'
+>;
 
 export function ArchiveRadarObservationPanel({
 	archiveUrl,
 	failures
 }: {
 	readonly archiveUrl: string;
-	readonly failures: FailurePage;
+	readonly failures: FindingsView;
 }): React.JSX.Element | null {
 	const root = publicArchiveRootIdentity(archiveUrl);
 	return root === null ? null : (
@@ -32,7 +35,7 @@ function RadarObservation({
 	failures
 }: {
 	readonly root: string;
-	readonly failures: FailurePage;
+	readonly failures: FindingsView;
 }): React.JSX.Element {
 	const [state, setState] = useState<
 		ArchiveRadarResponse | 'loading' | 'failed' | null
@@ -85,8 +88,8 @@ function RadarObservation({
 		>
 			<h3>Radar archive observation</h3>
 			<p>
-				Compare an external observation with the Atlas evidence already loaded
-				here. No additional Atlas evidence is requested.
+				Compare Radar with the current page of Atlas findings. Changing pages
+				or filters reuses the same Radar observation.
 			</p>
 			{reportUrl && (
 				<p>
@@ -161,16 +164,18 @@ async function readObservationResponse(response: Response): Promise<unknown> {
 export function ObservationResult({
 	root,
 	result,
-	failures
+	failures: view
 }: {
 	readonly root: string;
 	readonly result: ArchiveRadarResponse;
-	readonly failures: FailurePage;
+	readonly failures: FindingsView;
 }): React.JSX.Element {
 	if (result.archiveUrl !== root)
 		return <p>Observation belongs to a different archive.</p>;
 	const observation = result.observation;
+	const failures = view.remotePage;
 	const atlasMatches =
+		failures !== null &&
 		publicArchiveRootIdentity(failures.filters.archiveUrlIdentity ?? '') ===
 		root;
 	const atlasRows = atlasMatches
@@ -230,17 +235,31 @@ export function ObservationResult({
 					clean scan.
 				</p>
 			)}
-			<p>
-				Atlas page snapshot: {failures.snapshotAt}.{' '}
-				{atlasMatches
-					? 'Showing at most 10 already-loaded failure rows.'
-					: 'Atlas page identity differs; its rows are not compared.'}{' '}
-				{failures.hasMore ||
-				failures.nextCursor !== null ||
-				failures.total > failures.failures.length
-					? 'The Atlas page is partial.'
-					: 'A loaded page does not establish complete archive coverage.'}
-			</p>
+			{failures === null ? (
+				<p>
+					{view.isLoading ? 'Loading Atlas findings.' : 'Atlas findings unavailable.'}{' '}
+					No Atlas page is available for comparison.
+				</p>
+			) : (
+				<p>
+					Atlas findings page {view.remotePageIndex + 1}. Atlas page snapshot:{' '}
+					{failures.snapshotAt}.{' '}
+					{view.isLoading
+						? 'Loading updated findings; showing the last loaded page. '
+						: view.error
+							? 'Update failed; showing the last loaded page. '
+							: null}
+					{atlasMatches
+						? 'Showing at most 10 already-loaded failure rows.'
+						: 'Atlas page identity differs; its rows are not compared.'}{' '}
+					{failures.hasMore ||
+					failures.nextCursor !== null ||
+					failures.total > failures.failures.length ||
+					failures.failures.length > 10
+						? 'The Atlas page is partial.'
+						: 'A loaded page does not establish complete archive coverage.'}
+				</p>
+			)}
 			{atlasRows.length > 0 ? (
 				<ul>
 					{atlasRows.map((row, index) => {
@@ -258,12 +277,12 @@ export function ObservationResult({
 						);
 					})}
 				</ul>
-			) : (
+			) : failures !== null ? (
 				<p>
 					No Atlas failure row is shown for comparison; absence is not
 					established.
 				</p>
-			)}
+			) : null}
 			<p>
 				These are observed reports, not definitive missed errors. Different
 				observation times, unknown or unequal checkpoint scope, capped pages and

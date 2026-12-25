@@ -77,6 +77,39 @@ describe('data-access OpenAPI paths', () => {
 		);
 		expect(catalogContract).toContain('historyOrigin');
 		expect(catalogContract).toContain('firstLedgerCloseMeta');
+		expect(catalogContract).toContain('byteCountMeaning');
+	});
+
+	it('distinguishes listing availability, safe download paths and replay paths', () => {
+		const listing = paths['/v1/history-data/batches']?.get?.responses;
+		expect(listing).toHaveProperty(
+			['200', 'content', 'application/json', 'schema', 'properties', 'batches',
+				'items', 'properties', 'outputs', 'items'],
+			expect.objectContaining({
+				required: expect.arrayContaining(['availability', 'downloadPath', 'replacementPath']),
+				properties: expect.objectContaining({
+					availability: expect.objectContaining({ enum: ['retained', 'on-demand', 'retired'] }),
+					downloadPath: expect.objectContaining({ type: 'string', nullable: true }),
+					replacementPath: expect.objectContaining({ type: 'string', nullable: true })
+				})
+			})
+		);
+	});
+
+	it('documents reconstruction on GET only, with different 410 and 503 bodies', () => {
+		const path = paths['/v1/history-data/batches/{batchId}/{dataset}'];
+		const get = path?.get?.responses;
+		const header = ['headers', 'X-Atlas-Artifact-Source'];
+		for (const status of ['200', '206']) {
+			expect(get).toHaveProperty([status, ...header, 'schema', 'enum'], ['reconstructed']);
+		}
+		const schema = ['content', 'application/json', 'schema'];
+		expect(get).toHaveProperty(['410', ...schema, 'required'], ['error', 'replacementPath', 'explanation']);
+		expect(get).toHaveProperty(['503', ...schema, 'required'], ['error']);
+		expect(get).toHaveProperty(['503', ...schema, 'properties', 'replacementPath', 'type'], 'string');
+		expect(path?.head?.responses).not.toHaveProperty(['200', ...header]);
+		expect(path?.head?.responses).toHaveProperty('410');
+		expect(path?.head?.responses).not.toHaveProperty('410.content');
 	});
 
 	it('refuses to silently replace an existing path contract', () => {

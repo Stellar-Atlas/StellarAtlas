@@ -83,6 +83,18 @@ describe('developer guides', () => {
 		expect((html.match(/curl --fail-with-body/g) ?? []).length).toBe(2);
 		expect(html).toContain('A byte range cannot validate');
 	});
+
+	it('distinguishes file delivery from the canonical replay and a metadata check', () => {
+		const html = render('services');
+		for (const text of [
+			'batches[].outputs[]', 'availability', 'retained', 'on-demand',
+			'X-Atlas-Artifact-Source: reconstructed', 'retired', 'HTTP 410',
+			'<code>downloadPath</code> is null', 'replacementPath', 'ledger-close-meta',
+			'compressed XDR, not Parquet', 'HEAD does not guarantee a subsequent GET',
+			'HTTP 503'
+		]) expect(html).toContain(text);
+	});
+
 	it.each([
 		{
 			id: 'inspect-coverage',
