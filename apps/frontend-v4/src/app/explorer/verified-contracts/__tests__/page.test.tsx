@@ -21,7 +21,7 @@ function item(contractId: string, repository: string) {
 		build: { status: 'verified', record: {
 			repository, commit, sourceUrl: 'https://github.com/' + repository + '/tree/' + commit,
 			workflowUrl: 'https://github.com/' + repository + '/blob/' + commit + '/.github/workflows/build.yml',
-			runUrl: null, attestationUrl: 'https://github.com/' + repository + '/attestations/sha256:' + digest
+			runUrl: null, attestationUrl: 'https://api.github.com/repos/' + repository + '/attestations/sha256:' + digest
 		} },
 		independentReproduction: 'not_assessed', securityAudit: 'not_assessed'
 	};
@@ -124,4 +124,64 @@ test('shows the configured network without making Mainnet detail links for anoth
 	expect(html).toContain(first);
 	expect(html).not.toContain('/explorer/contracts/' + first);
 	expect(html).not.toContain('/explorer/ledgers/65366207');
+});
+
+test('exposes both directories directly on desktop and mobile, outside the section picker', async () => {
+	fetchMock.mockResolvedValueOnce(reply());
+	const html = await render();
+	const navigation = html.match(/<nav[^>]*aria-label="Explore blockchain"[\s\S]*?<\/nav>/)?.[0] ?? '';
+	const [direct, picker] = navigation.split('<details');
+	expect(direct?.match(/href="\/explorer\/verified-contracts"/g)).toHaveLength(2);
+	expect(direct?.match(/href="\/explorer\/address-directory"/g)).toHaveLength(2);
+	expect(direct?.match(/aria-current="page"/g)).toHaveLength(2);
+	expect(picker).toContain('href="/explorer/transfers"');
+	expect(picker).not.toContain('href="/explorer/verified-contracts"');
+	expect(html).toContain('No build attestations are recorded');
+	expect(html).toContain('href="/developer/verification"');
+});
+
+test('normalizes a GitHub URL, resets cursors on owner filters and preserves exact result context', async () => {
+	const result = item(first, 'Example/Build');
+	const evidence = result.build.record;
+	const runUrl = 'https://github.com/Example/Build/actions/runs/123/attempts/1';
+	fetchMock.mockResolvedValueOnce(reply([{ ...result, build: { ...result.build, record: { ...evidence, runUrl } } }]));
+	const html = await render({ q: 'https://github.com/Example/Build/', limit: '10', cursor: 'current' });
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+	expect(fetchMock.mock.calls[0]?.[0]).toBe('https://atlas.invalid/v1/contracts/catalogue?q=example%2Fbuild&limit=10&cursor=current');
+	expect(html).toContain('href="/explorer/verified-contracts?q=example%2F&amp;limit=10"');
+	expect(html).toContain('return_to=%2Fexplorer%2Fverified-contracts%3Fq%3Dexample%252Fbuild%26limit%3D10%26cursor%3Dcurrent#build-provenance');
+	for (const link of [evidence.sourceUrl, evidence.workflowUrl, runUrl, evidence.attestationUrl]) {
+		expect(html).toContain('href="' + link + '" rel="noreferrer"');
+	}
+});
+
+test('does not surface unrelated workflow, run or digest links or send arbitrary URLs to the API', async () => {
+	for (const q of ['https://github.com.invalid/org/repo', 'https://github.com/org/repo/tree/main',
+		'https://github.com/org/..', 'https://github.com/org/repo?key=value']) {
+		expect(await render({ q })).toContain('Invalid search or page link');
+	}
+	expect(fetchMock).not.toHaveBeenCalled();
+	const result = item(first, 'Example/Build');
+	const record = {
+		...result.build.record,
+		workflowUrl: result.build.record.workflowUrl.replace(commit, 'c'.repeat(40)),
+		runUrl: 'https://github.com/Other/Build/actions/runs/123',
+		attestationUrl: result.build.record.attestationUrl.replace(digest, 'd'.repeat(64))
+	};
+	fetchMock.mockResolvedValueOnce(reply([{ ...result, build: { ...result.build, record } }]));
+	const html = await render();
+	expect(html).toContain('href="' + record.sourceUrl + '"');
+	for (const rejected of [record.workflowUrl, record.runUrl, record.attestationUrl]) {
+		expect(html).not.toContain(rejected);
+	}
+});
+
+test('offers case-insensitive owner and repository prefixes for this page only', async () => {
+	fetchMock.mockResolvedValueOnce(reply([item(first, 'Example/One'), item(second, 'example/Two')], 'more'));
+	const html = await render({ limit: '10', cursor: 'current' });
+	expect(html.match(/href="\/explorer\/verified-contracts\?q=example%2F&amp;limit=10"/g)).toHaveLength(1);
+	expect(html).toContain('href="/explorer/verified-contracts?q=example%2Fone&amp;limit=10"');
+	expect(html).toContain('href="/explorer/verified-contracts?q=example%2Ftwo&amp;limit=10"');
+	expect(html).not.toContain('Build run');
+	expect(fetchMock).toHaveBeenCalledTimes(1);
 });

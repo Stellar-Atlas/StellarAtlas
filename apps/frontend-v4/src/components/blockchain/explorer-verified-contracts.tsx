@@ -1,5 +1,5 @@
 import {
-	catalogueQueryLimit,
+	catalogueInputLimit,
 	contractCatalogueNetwork,
 	contractVerificationGuidePath,
 	verifiedContractsHref,
@@ -25,9 +25,10 @@ export function VerifiedContractFilters({ query }: {
 		<section className={entity.panel} aria-label="Search verified contracts">
 			<form className={styles.filters} action={verifiedContractsPath} method="get">
 				<label>
-					<span>Contract or source repository</span>
-					<input type="search" name="q" defaultValue={query?.q ?? ''} maxLength={catalogueQueryLimit}
-						placeholder="C-address or owner/repository" spellCheck={false} autoComplete="off" />
+					<span>Contract address or GitHub repository</span>
+					<input type="search" name="q" defaultValue={query?.q ?? ''} maxLength={catalogueInputLimit}
+						placeholder="C-address or owner/repo" aria-describedby="catalogue-help"
+						autoCapitalize="none" spellCheck={false} autoComplete="off" />
 				</label>
 				<label>
 					<span>Per page</span>
@@ -37,9 +38,14 @@ export function VerifiedContractFilters({ query }: {
 				</label>
 				<button type="submit">Search</button>
 			</form>
-			{(query?.q || query?.cursor || (query && query.limit !== 25)) && (
-				<p><a href={verifiedContractsPath}>Clear filters</a></p>
-			)}
+			<div className={styles.help}>
+				<p id="catalogue-help" className={entity.muted}>
+					Paste a full C-address or GitHub repository URL, or type an owner/repo prefix.
+				</p>
+				{query && (query.q || query.cursor || query.limit !== 25) && (
+					<a href={verifiedContractsPath}>Clear filters</a>
+				)}
+			</div>
 			{!query && (
 				<p role="alert" className={entity.error}>
 					Invalid search or page link. Enter a full contract address or a GitHub owner/repository prefix, or{' '}
@@ -50,35 +56,73 @@ export function VerifiedContractFilters({ query }: {
 	);
 }
 
-function VerifiedContractRow({ row, mainnet, origin }: {
+function RepositoryFilters({ items, query }: {
+	readonly items: ContractCatalogue['items'];
+	readonly query: CatalogueQuery;
+}): React.JSX.Element {
+	const owners = new Set(items.map(({ source }) => source.repository.slice(0, source.repository.indexOf('/')).toLowerCase()));
+	const filters = [...owners].sort().map(owner => (
+		<a key={owner} aria-current={query.q === owner + '/' ? 'true' : undefined}
+			href={verifiedContractsHref({ q: owner + '/', limit: query.limit, cursor: null })}>
+			{owner}
+		</a>
+	));
+	return (
+		<nav aria-label="Filter by GitHub owner" className={styles.owners}>
+			{owners.size > 4 ? (
+				<details>
+					<summary>GitHub owners on this page ({owners.size})</summary>
+					<div>{filters}</div>
+				</details>
+			) : (
+				<div><span>GitHub owners on this page</span>{filters}</div>
+			)}
+		</nav>
+	);
+}
+
+function VerifiedContractRow({ row, mainnet, origin, query }: {
 	readonly row: ContractCatalogueItem;
 	readonly mainnet: boolean;
 	readonly origin: string;
+	readonly query: CatalogueQuery;
 }): React.JSX.Element {
 	const detail = withExplorerReturnTo('/explorer/contracts/' + row.contractId, origin) + '#build-provenance';
 	const ledger = withExplorerReturnTo('/explorer/ledgers/' + row.observedLedger, origin);
 	const ledgerLabel = row.observedLedger.toLocaleString('en-US');
+	const { source } = row;
+	const repository = source.repository.toLowerCase();
 	return (
 		<li className={styles.row}>
 			<div className={styles.rowHead}>
-				<div>
-					<h3>{row.source.repository}</h3>
-					<div className={styles.address}>
-						{mainnet ? <a href={detail}><code>{row.contractId}</code></a> : <code>{row.contractId}</code>}
-					</div>
-				</div>
+				<h3>{source.repository}</h3>
 				<span className={styles.attested}>Build attested</span>
 			</div>
-			<dl className={styles.identities}>
-				<div><dt>Source commit</dt><dd><a href={row.source.url} rel="noreferrer"><code>{row.source.commit}</code></a></dd></div>
-				<div><dt>Wasm SHA-256</dt><dd><code>{row.wasmSha256}</code></dd></div>
-				<div><dt>Checked</dt><dd><LocalDateTime dateTime={row.checkedAt} /></dd></div>
-				<div><dt>Observed ledger</dt><dd>{mainnet ? <a href={ledger}>{ledgerLabel}</a> : ledgerLabel}</dd></div>
-			</dl>
-			<ul className={styles.evidence} aria-label="Other evidence">
-				<li>Source reproduction: <strong>Not assessed</strong></li>
-				<li>Security audit: <strong>Not assessed</strong></li>
-			</ul>
+			<div className={styles.address}>
+				{mainnet ? <a href={detail}><code>{row.contractId}</code></a> : <code>{row.contractId}</code>}
+			</div>
+			<p className={styles.observation}>
+				<span>Observed ledger {mainnet ? <a href={ledger}>{ledgerLabel}</a> : ledgerLabel}</span>
+				<span>Checked <LocalDateTime dateTime={row.checkedAt} /></span>
+			</p>
+			<div className={styles.links}>
+				<a href={source.url} rel="noreferrer">Source <code>{source.commit.slice(0, 8)}</code></a>
+				{source.workflow && <a href={source.workflow} rel="noreferrer">Workflow</a>}
+				{source.run && <a href={source.run} rel="noreferrer">Build run</a>}
+				{source.attestation && <a href={source.attestation} rel="noreferrer">Attestation JSON</a>}
+				{query.q !== repository && (
+					<a href={verifiedContractsHref({ q: repository, limit: query.limit, cursor: null })}>
+						Filter by repository prefix
+					</a>
+				)}
+			</div>
+			<details className={styles.hashes}>
+				<summary>Full commit and Wasm hash</summary>
+				<dl className={styles.identities}>
+					<div><dt>Source commit</dt><dd><code>{source.commit}</code></dd></div>
+					<div><dt>Wasm SHA-256</dt><dd><code>{row.wasmSha256}</code></dd></div>
+				</dl>
+			</details>
 		</li>
 	);
 }
@@ -100,18 +144,33 @@ function VerifiedContractRows({ catalogue, query }: {
 				<h2 id="verified-contract-results">Catalogue results</h2>
 				<span className={styles.network}>{contractCatalogueNetwork(catalogue.networkPassphrase)}</span>
 			</header>
-			<p className={entity.muted}>This catalogue lists build attestations recorded after individual checks, not every contract on the network. A contract can change after a check. An attestation does not prove ownership or safety.</p>
+			<p className={entity.muted}>
+				This catalogue lists build attestations, not every contract on the network.
+				Each signed build matched the Wasm observed via RPC at that ledger.
+				Contracts can change. Attestations do not prove ownership or safety.
+			</p>
 			{!mainnet && <p className={entity.muted}>Contract and ledger detail links are available for Mainnet records only.</p>}
 			{items.length ? (
 				<>
-					<p className={entity.muted}>{items.length + (items.length === 1 ? ' contract' : ' contracts') + ' on this page'}</p>
+					<ul className={styles.evidence} aria-label="Evidence for all results">
+						<li>{items.length + (items.length === 1 ? ' contract' : ' contracts') + ' on this page'}</li>
+						<li>Source reproduction: <strong>Not assessed</strong></li>
+						<li>Security audit: <strong>Not assessed</strong></li>
+					</ul>
+					<RepositoryFilters items={items} query={query} />
 					<ul className={styles.rows} aria-label="Contracts with build attestations">
-						{items.map((row) => <VerifiedContractRow key={row.contractId} row={row} mainnet={mainnet} origin={origin} />)}
+						{items.map((row) => <VerifiedContractRow key={row.contractId} row={row} mainnet={mainnet} origin={origin} query={query} />)}
 					</ul>
 				</>
 			) : (
 				<p role="status">{query.cursor ? 'No records remain on this page.' : query.q
 					? 'No recorded attestations match this search.' : 'No build attestations are recorded for this network yet.'}</p>
+			)}
+			{!items.length && !query.cursor && !isContractAccount(query.q) && (query.q || mainnet) && (
+				<p className={entity.muted}>
+					{query.q && <>Try a shorter GitHub owner prefix or <a href={verifiedContractsPath}>browse all recorded builds</a>. </>}
+					{mainnet && <>For public names and domains, search the <a href="/explorer/address-directory">address directory</a>.</>}
+				</p>
 			)}
 			{unchecked && (
 				<p><a href={unchecked}>Open this contract</a> and select <strong>Check build</strong> to look for a published attestation.</p>
@@ -134,7 +193,7 @@ export function VerifiedContractResults({ result, query }: {
 	const rejected = result.kind === 'query_rejected';
 	return (
 		<section className={entity.panel} aria-label="Catalogue results">
-			<p role="alert">{rejected ? (query.cursor ? 'This page link is no longer valid for the search.' : 'The catalogue could not use these search filters.')
+			<p role="alert" className={entity.error}>{rejected ? (query.cursor ? 'This page link is no longer valid for the search.' : 'The catalogue could not use these search filters.')
 				: 'The verified-contract catalogue is unavailable right now.'}</p>
 			<p><a href={rejected ? verifiedContractsHref({ ...query, cursor: null, q: query.cursor ? query.q : '' }) : verifiedContractsHref(query)}>
 				{rejected ? 'Return to the first page' : 'Try again'}
@@ -143,6 +202,11 @@ export function VerifiedContractResults({ result, query }: {
 	);
 }
 
-export function VerificationGuideLink(): React.JSX.Element {
-	return <a className={styles.guide} href={contractVerificationGuidePath}>Contract verification guide</a>;
+export function VerificationLinks(): React.JSX.Element {
+	return (
+		<div className={styles.guide}>
+			<a href="/developer/verification">Verify a build</a>
+			<a href={contractVerificationGuidePath}>Verification guide</a>
+		</div>
+	);
 }

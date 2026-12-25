@@ -1,3 +1,16 @@
+@media (1120px < width <= 1440px) {
+	.site-header .site-header-inner {
+		grid-template-columns: auto minmax(0, 1fr) clamp(18rem, 26vw, 23rem);
+		gap: 12px;
+	}
+	.nav { gap: 2px; }
+	.nav-link {
+		font-size: .92rem;
+		padding-inline: clamp(5px, .55vw, 8px);
+	}
+	.header-tools .search-menu { inset-inline: auto 0; }
+}
+
 @media (max-width: 1120px) {
 	.site-header-inner {
 		grid-template-columns: 1fr;
