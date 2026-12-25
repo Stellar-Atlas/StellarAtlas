@@ -60,7 +60,7 @@ describe('root-specific exact unresolved source reasons', () => {
 		);
 		await db.query(
 			`insert into history_archive_object_queue ("archiveUrlIdentity","objectType",status,"failureChannel","errorType","errorMessage","httpStatus")
-			select $1, 'ledger', 'failed', 'archive_evidence', 'decode_error', 'Exact reason ' || i, null from generate_series(1,25) i`,
+			select $1, 'ledger', 'failed', 'archive_evidence', 'category_content_invalid', 'Exact reason ' || i, null from generate_series(1,25) i`,
 			[root]
 		);
 		await db.query(
@@ -102,17 +102,18 @@ describe('root-specific exact unresolved source reasons', () => {
 			limit: 20
 		});
 		expect(summary.groups).toHaveLength(20);
-		expect(summary.groups[0]).toEqual({
-			attribution: 'archive_fault',
+		expect(summary.groups.find((g) => g.httpStatus === 404)).toEqual({
+			attribution: 'http_response',
 			objectType: 'checkpoint-state',
 			failureChannel: 'archive_availability',
 			errorType: 'archive_http_error',
 			errorMessage: 'HTTP 404 Not Found',
 			httpStatus: 404,
 			count: 41,
-			knownAffectedCheckpointCount: 1,
+			httpAffectedCheckpointCount: 1,
+			knownAffectedCheckpointCount: 0,
 			inconclusiveAffectedCheckpointCount: 0,
-			unknownCheckpointFailureCount: 1
+			unknownCheckpointFailureCount: 0
 		});
 		expect(
 			summary.groups.every(
@@ -160,18 +161,21 @@ describe('root-specific exact unresolved source reasons', () => {
 			`update history_archive_object_queue set "errorMessage" = 'Failed /home/private/one' where "errorType" = 'archive_http_error'`
 		);
 		const summary = await queryKnownArchiveFailureSummary(db, root);
-		expect(summary.groups[0]?.errorMessage).toBe('Failed [internal path]');
+		expect(summary.groups.find((g) => g.count === 40)?.errorMessage).toBe(
+			'Failed [internal path]'
+		);
 	});
 	it('deduplicates checkpoint positions across categories and resolves retained metadata by its exact object key', async () => {
-		await db.query(`update history_archive_object_queue set "checkpointLedger"=127 where "errorType"='decode_error';
+		await db.query(`update history_archive_object_queue set "checkpointLedger"=127 where "errorType"='category_content_invalid';
 			update history_archive_object_queue set "checkpointLedger"=191 where status='verified';
 			update history_archive_retained_remote_finding set "objectRemoteId"=(select "remoteId" from history_archive_object_queue where status='verified') where "retainedOnly"`);
 		const summary = await queryKnownArchiveFailureSummary(db, root);
-		expect(summary.knownAffectedCheckpointCount).toBe(3);
+		expect(summary.knownAffectedCheckpointCount).toBe(1);
 		expect(summary.unknownCheckpointFailureCount).toBe(0);
-		expect(summary.groups[0]).toMatchObject({
+		expect(summary.groups.find((g) => g.httpStatus === 404)).toMatchObject({
 			count: 41,
-			knownAffectedCheckpointCount: 2,
+			httpAffectedCheckpointCount: 2,
+			knownAffectedCheckpointCount: 0,
 			unknownCheckpointFailureCount: 0
 		});
 	});
@@ -181,7 +185,9 @@ describe('root-specific exact unresolved source reasons', () => {
 		);
 		const summary = await queryKnownArchiveFailureSummary(db, root);
 		expect(summary.knownAffectedCheckpointCount).toBe(1);
-		expect(summary.unknownCheckpointFailureCount).toBe(41);
+		expect(summary.unknownCheckpointFailureCount).toBe(0);
+		expect(summary.httpResponseFailureCount).toBe(41);
+		expect(summary.httpAffectedCheckpointCount).toBe(0);
 	});
 
 	it('separates incomplete HTTP200 and reset checks without losing raw evidence or explicit HTTP/content faults', async () => {
@@ -244,16 +250,17 @@ describe('root-specific exact unresolved source reasons', () => {
 		);
 		const summary = await queryKnownArchiveFailureSummary(db, root);
 		expect(summary).toMatchObject({
-			attributionVersion: 1,
+			attributionVersion: 2,
 			remoteFailureCount: 7,
-			archiveFaultCount: 3,
+			archiveFaultCount: 1,
+			httpResponseFailureCount: 2,
 			inconclusiveFailureCount: 4,
-			knownAffectedCheckpointCount: 3,
+			knownAffectedCheckpointCount: 1,
 			inconclusiveAffectedCheckpointCount: 3
 		});
 		expect(
 			summary.groups.filter((group) => group.attribution === 'archive_fault')
-		).toHaveLength(3);
+		).toHaveLength(1);
 		expect(
 			summary.groups.find((group) => group.errorType === 'ERR_CANCELED')
 		).toMatchObject({
@@ -288,7 +295,7 @@ describe('root-specific exact unresolved source reasons', () => {
 			($1,'bucket','failed','archive_availability','archive_http_error','Bucket HTTP 404',404,63),
 			($1,'history-archive-state','failed','archive_availability','archive_http_error','Root HTTP 403',403,127),
 			($1,'ledger','failed','archive_evidence','ledger_hash_mismatch','connection aborted after a proven hash mismatch',200,127),
-			($1,'checkpoint-state','failed','archive_evidence','decode_error','Separate exact checkpoint reason',null,63)`,
+			($1,'checkpoint-state','failed','archive_evidence','invalid_checkpoint_state','Separate exact checkpoint reason',null,63)`,
 			[root]
 		);
 		await db.query(
@@ -298,12 +305,13 @@ describe('root-specific exact unresolved source reasons', () => {
 		const summary = await queryKnownArchiveFailureSummary(db, root);
 		expect(summary).toMatchObject({
 			remoteFailureCount: 72,
-			archiveFaultCount: 70,
+			archiveFaultCount: 27,
+			httpResponseFailureCount: 43,
 			inconclusiveFailureCount: 2,
 			workerIssueCount: 300,
 			knownAffectedCheckpointCount: 2,
 			inconclusiveAffectedCheckpointCount: 2,
-			unknownCheckpointFailureCount: 3,
+			unknownCheckpointFailureCount: 0,
 			totalGroups: 32,
 			remainingGroupCount: 12,
 			remainingFailureCount: 12
@@ -334,13 +342,14 @@ describe('root-specific exact unresolved source reasons', () => {
 		);
 		const summary = await queryKnownArchiveFailureSummary(db, root);
 		expect(summary).toMatchObject({
-			archiveFaultCount: 66,
+			archiveFaultCount: 25,
+			httpResponseFailureCount: 41,
 			inconclusiveFailureCount: 100,
 			remoteFailureCount: 166,
-			remainingFailureCount: 106
+			remainingFailureCount: 7
 		});
-		expect(
-			summary.groups.every((group) => group.attribution === 'archive_fault')
-		).toBe(true);
+		expect(new Set(summary.groups.map((group) => group.attribution))).toEqual(
+			new Set(['archive_fault', 'http_response', 'inconclusive'])
+		);
 	});
 });

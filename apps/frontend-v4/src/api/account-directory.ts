@@ -7,7 +7,9 @@ export const directoryQueryMax = 80;
 const network = 'mainnet';
 const apiPath = '/v1/account-directory';
 
-type Claim = { name: string; domain: string | null };
+type Claim = { name: string; domain: string | null; tags: string[] };
+export const validTag = (tag: unknown): tag is string =>
+	typeof tag === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$(?!\s)/.test(tag);
 type DirectoryEntry = {
 	address: string;
 	addressKind: 'account' | 'contract';
@@ -17,6 +19,7 @@ type DirectoryEntry = {
 	conflicts: boolean;
 };
 type DirectoryResults = {
+	importDate?: string;
 	items: readonly DirectoryEntry[];
 	nextCursor: string | null;
 	upstreamReady: boolean;
@@ -31,21 +34,36 @@ export function validDirectoryAddress(address: string): boolean {
 	return isClassicAccount(address) || isContractAccount(address);
 }
 
-export function directoryHref(q: string, cursor?: string): string {
-	const params = new URLSearchParams({ q });
+export function directoryHref(q: string, cursor?: string, tag?: string): string {
+	const params = new URLSearchParams();
+	if (q) params.set('q', q);
+	if (tag) params.set('tag', tag);
 	if (cursor) params.set('cursor', cursor);
-	return `${accountDirectoryPath}?${params}`;
+	return params.size ? `${accountDirectoryPath}?${params}` : accountDirectoryPath;
 }
 
-export async function loadDirectory(q: string, cursor?: string): Promise<DirectoryResults> {
+export async function loadDirectory(q: string, cursor?: string, tag?: string): Promise<DirectoryResults> {
 	const address = q.toUpperCase();
-	const exact = validDirectoryAddress(address);
-	const params = new URLSearchParams(exact ? { network } : { network, q, limit: '20' });
+	const exact = !tag && validDirectoryAddress(address);
+	const params = new URLSearchParams({ network });
+	if (!exact) {
+		if (q) params.set('q', q);
+		if (tag) params.set('tag', tag);
+		if (!q && !tag) params.set('browse', 'all');
+		params.set('limit', '20');
+	}
 	if (!exact && cursor) params.set('cursor', cursor);
 	const path = exact ? `${apiPath}/${address}` : apiPath;
 	return fetchValidatedJson(
 		`${path}?${params}`,
-		value => parseResults(value, exact ? address : null),
+		value => {
+			if (!isRecord(value) || (tag && value.tag !== tag)) return null;
+			const result = parseResults(value, exact ? address : null);
+			if (!result || !isRecord(value.upstream) || !isRecord(value.upstream.checkpoint)) return result;
+			const { observedAt } = value.upstream.checkpoint;
+			return typeof observedAt === 'string' && Number.isFinite(Date.parse(observedAt))
+				? { ...result, importDate: new Date(observedAt).toISOString().slice(0, 10) } : result;
+		},
 		{ cache: 'no-store', timeoutMs: 5000 }
 	);
 }
@@ -96,7 +114,9 @@ function readClaim(value: unknown, address: string, source: string): Claim | nul
 	if (!isRecord(value) || value.address !== address || value.source !== source
 		|| typeof value.name !== 'string' || (value.domain !== null && typeof value.domain !== 'string'))
 		return null;
-	return { name: value.name, domain: value.domain };
+	const tags = value.tags ?? [];
+	if (!Array.isArray(tags) || tags.length > 24 || !tags.every(validTag)) return null;
+	return { name: value.name, domain: value.domain, tags };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

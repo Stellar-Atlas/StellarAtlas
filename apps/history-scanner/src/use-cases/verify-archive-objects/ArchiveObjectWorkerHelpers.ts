@@ -4,7 +4,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import { isHttpError } from 'http-helper';
 import { err, ok, type Result } from 'neverthrow';
-import { mapUnknownToError } from 'shared';
+import { classifyArchiveObservation, mapUnknownToError } from 'shared';
 import type { HistoryArchiveObjectFailureDTO } from '../../domain/scan/ScanCoordinatorService.js';
 import {
 	archiveAvailabilityFailure,
@@ -30,6 +30,15 @@ export function mapArchiveObjectHttpError(
 				error,
 				errorType: 'archive_destination_refused'
 			});
+		if (
+			classifyArchiveObservation({
+				errorType: error.code,
+				errorMessage: error.code,
+				httpStatus: error.response?.status
+			}) === 'scanner_issue'
+		) {
+			return scannerIssueFailure({ error, errorType: 'http_client_failure' });
+		}
 		return archiveAvailabilityFailure({
 			error,
 			errorType: error.response

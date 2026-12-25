@@ -1,3 +1,4 @@
+import { classifyArchiveObservation } from 'shared';
 import type {
 	PublicHistoryArchiveObjectType,
 	PublicKnownArchiveRootEvidence
@@ -15,13 +16,21 @@ type FailureGroup = NonNullable<
 >['groups'][number];
 
 export function describeArchiveFailure(
-	group: Pick<FailureGroup, 'httpStatus' | 'errorType' | 'failureChannel'>
+	group: Pick<FailureGroup, 'httpStatus' | 'errorType' | 'failureChannel'> &
+		Partial<Pick<FailureGroup, 'errorMessage'>>,
+	attribution = classifyArchiveObservation(group)
 ): string {
+	if (attribution === 'scanner_issue')
+		return 'Scanner issue — not evidence of faulty archive content';
+	if (attribution === 'inconclusive')
+		return 'Inconclusive check — the cause is unknown';
+	if (group.httpStatus === 401)
+		return 'HTTP 401 — authentication required';
 	if (group.httpStatus === 404)
 		return 'HTTP 404 — file not found at the requested URL';
 	if (group.httpStatus === 403)
 		return 'HTTP 403 — access denied; response alone does not establish whether the file exists';
-	if (group.httpStatus === 429) return 'HTTP 429 — source rate limit';
+	if (group.httpStatus === 429) return 'HTTP 429 — rate limit response';
 	if (
 		group.httpStatus !== null &&
 		(group.httpStatus < 200 || group.httpStatus >= 300)
@@ -62,12 +71,12 @@ export function ArchiveSourceErrorSummary({
 				</button>
 			</div>
 			<span className="archive-evidence-kind" data-kind="request">
-				Request or content-check failure
+				Unresolved checks
 			</span>
 			<p className="muted-copy">
-				Grouped by file type and recorded failure. Scanner infrastructure issues
-				are excluded; failures remain unresolved until a successful recheck
-				replaces them.
+				Worker issues are counted separately. Older file checks can include
+				scanner issues. An unsuccessful request alone does not prove that
+				archive content is faulty.
 			</p>
 			{summary?.computedAt ? (
 				<small>
@@ -98,7 +107,12 @@ export function ArchiveSourceErrorSummary({
 								</strong>
 							</button>
 							<div className="archive-source-error-reason">
-								<strong>{describeArchiveFailure(group)}</strong>
+								<strong>
+									{describeArchiveFailure(
+										group,
+										summary.attributionVersion === 2 ? group.attribution : undefined
+									)}
+								</strong>
 								{group.errorMessage ? (
 									<details>
 										<summary>Recorded message</summary>

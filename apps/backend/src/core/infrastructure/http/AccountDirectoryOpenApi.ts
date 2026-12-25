@@ -35,10 +35,22 @@ export function withAccountDirectoryOpenApiPaths(
 				{
 					name: 'q',
 					in: 'query',
-					required: true,
+					required: false,
 					schema: { type: 'string', minLength: 3, maxLength: 80 },
 					description:
-						'Literal address, name or domain prefix with ASCII case folding.'
+							'Literal address, name or domain prefix with ASCII case folding. Required unless using tag or browse.'
+				},
+				{
+					name: 'tag',
+					in: 'query',
+					schema: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$' },
+					description: 'Exact source tag, optionally combined with a prefix on the same label.'
+				},
+				{
+					name: 'browse',
+					in: 'query',
+					schema: { type: 'string', enum: ['all'] },
+					description: 'Browse active addresses without a prefix or tag. Use the returned cursor to continue.'
 				},
 				{
 					name: 'cursor',

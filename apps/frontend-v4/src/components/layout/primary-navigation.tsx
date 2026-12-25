@@ -9,6 +9,7 @@ import { ThemeToggle } from './theme-toggle';
 const navigationItems = [
 	{ href: '/', label: 'Graph' },
 	{ href: '/explorer', label: 'Explorer' },
+	{ href: '/explorer/address-directory', label: 'Addresses' },
 	{ href: '/overview', label: 'Overview' },
 	{ href: '/nodes', label: 'Nodes' },
 	{ href: '/organizations', label: 'Organizations' },

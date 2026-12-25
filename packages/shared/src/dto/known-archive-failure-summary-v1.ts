@@ -1,9 +1,10 @@
 import type { JSONSchemaType } from 'ajv';
 import type { HistoryArchiveObjectTypeV1 } from './history-archive-object-v1.js';
 import { nullable } from './helper/nullable.js';
+import type { ArchiveObservationAttribution } from '../history-archive-failure-attribution.js';
 
 export interface KnownArchiveFailureReasonV1 {
-	readonly attribution?: 'archive_fault' | 'inconclusive';
+	readonly attribution?: ArchiveObservationAttribution;
 	readonly objectType: HistoryArchiveObjectTypeV1;
 	readonly failureChannel: 'archive_evidence' | 'archive_availability';
 	readonly errorType: string | null;
@@ -11,6 +12,7 @@ export interface KnownArchiveFailureReasonV1 {
 	readonly errorMessage: string | null;
 	readonly httpStatus: number | null;
 	readonly count: number;
+	readonly httpAffectedCheckpointCount?: number;
 	/** Distinct category checkpoints with retained metadata; not a sum across groups. */
 	readonly knownAffectedCheckpointCount?: number;
 	/** Findings without an attributable category checkpoint, including bucket/root checks. */
@@ -20,8 +22,11 @@ export interface KnownArchiveFailureReasonV1 {
 
 /** Independent cached snapshot; never inferred from a failure page. */
 export interface KnownArchiveFailureSummaryV1 {
-	readonly attributionVersion?: 1;
+	readonly attributionVersion?: 1 | 2;
 	readonly archiveFaultCount?: number;
+	readonly httpResponseFailureCount?: number;
+	readonly httpAffectedCheckpointCount?: number;
+	readonly scannerIssueFindingCount?: number;
 	readonly inconclusiveFailureCount?: number;
 	readonly inconclusiveAffectedCheckpointCount?: number;
 	readonly status: 'current' | 'stale' | 'unavailable';
@@ -44,8 +49,11 @@ export const KnownArchiveFailureSummaryV1Schema: JSONSchemaType<KnownArchiveFail
 	{
 		type: 'object',
 		properties: {
-			attributionVersion: { type: 'integer', enum: [1], nullable: true },
+			attributionVersion: { type: 'integer', enum: [1, 2], nullable: true },
 			archiveFaultCount: { ...count, nullable: true },
+			httpResponseFailureCount: { ...count, nullable: true },
+			httpAffectedCheckpointCount: { ...count, nullable: true },
+			scannerIssueFindingCount: { ...count, nullable: true },
 			inconclusiveFailureCount: { ...count, nullable: true },
 			inconclusiveAffectedCheckpointCount: { ...count, nullable: true },
 			status: { type: 'string', enum: ['current', 'stale', 'unavailable'] },
@@ -58,7 +66,12 @@ export const KnownArchiveFailureSummaryV1Schema: JSONSchemaType<KnownArchiveFail
 					properties: {
 						attribution: {
 							type: 'string',
-							enum: ['archive_fault', 'inconclusive'],
+							enum: [
+								'archive_fault',
+								'inconclusive',
+								'http_response',
+								'scanner_issue'
+							],
 							nullable: true
 						},
 						objectType: {
@@ -85,6 +98,7 @@ export const KnownArchiveFailureSummaryV1Schema: JSONSchemaType<KnownArchiveFail
 							maximum: 599
 						}),
 						count,
+						httpAffectedCheckpointCount: { ...count, nullable: true },
 						knownAffectedCheckpointCount: { ...count, nullable: true },
 						unknownCheckpointFailureCount: { ...count, nullable: true },
 						inconclusiveAffectedCheckpointCount: { ...count, nullable: true }

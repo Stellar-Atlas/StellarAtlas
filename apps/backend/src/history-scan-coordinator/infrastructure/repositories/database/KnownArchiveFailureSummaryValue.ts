@@ -17,7 +17,10 @@ export function emptyArchiveFailureSummary(
 	workerIssueCount = 0
 ): KnownArchiveFailureSummaryV1 {
 	return {
-		attributionVersion: 1,
+		attributionVersion: 2,
+		httpResponseFailureCount: 0,
+		httpAffectedCheckpointCount: 0,
+		scannerIssueFindingCount: 0,
 		archiveFaultCount: 0,
 		inconclusiveFailureCount: 0,
 		inconclusiveAffectedCheckpointCount: 0,

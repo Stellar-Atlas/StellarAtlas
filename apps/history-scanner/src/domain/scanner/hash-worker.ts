@@ -3,24 +3,8 @@ import { gunzip } from 'zlib';
 import { createHash } from 'crypto';
 import { isMainThread } from 'worker_threads';
 import { hash, xdr } from '@stellar/stellar-sdk';
-
-const archiveXdrErrorName = 'ArchiveXdrError';
-
-export class ArchiveXdrError extends Error {
-	constructor(message: string, options?: ErrorOptions) {
-		super(message, options);
-		this.name = archiveXdrErrorName;
-	}
-}
-
-export function isArchiveXdrError(error: unknown): boolean {
-	return (
-		typeof error === 'object' &&
-		error !== null &&
-		'name' in error &&
-		error.name === archiveXdrErrorName
-	);
-}
+import { ArchiveXdrError, isArchiveXdrError } from './ArchiveXdrError.js';
+export { ArchiveXdrError, isArchiveXdrError };
 
 async function unzipAndHash(zip: ArrayBuffer): Promise<string> {
 	return new Promise((resolve, reject) => {

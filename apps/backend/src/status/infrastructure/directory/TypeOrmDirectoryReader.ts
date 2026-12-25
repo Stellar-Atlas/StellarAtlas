@@ -31,22 +31,23 @@ export class TypeOrmDirectoryReader implements ImportedDirectoryReader {
 	search(
 		input: Parameters<ImportedDirectoryReader['search']>[0]
 	): Promise<ImportedDirectorySnapshot> {
-		const { prefix, after, take, atlasAddresses } = input;
+		const { prefix, after, take, atlasAddresses, tag } = input;
 		return this.read(async (manager) => {
 			const atlasMatch = atlasAddresses.length
 				? ' OR entry.address IN (:...atlasAddresses)'
 				: '';
+			const tagMatch = tag ? " AND jsonb_exists(entry.evidence->'tags', :tag)" : '';
 			const rows = await manager
 				.createQueryBuilder(ExpertDirectoryEntrySchema, 'entry')
 				.where('entry.source = :source', { source })
 				.andWhere(addressOrder + ' > :after', { after })
 				.andWhere(
-					`((entry.evidence->>'state' = 'active' AND (
+					`((entry.evidence->>'state' = 'active'${tagMatch} AND (
 						starts_with(translate(entry.address, :upper, :lower), :prefix) OR
 						starts_with(translate(entry.evidence->>'name', :upper, :lower), :prefix) OR
 						starts_with(translate(entry.evidence->>'domain', :upper, :lower), :prefix)
 					))${atlasMatch})`,
-					{ prefix, upper: upperAscii, lower: lowerAscii, atlasAddresses }
+					{ prefix, tag, upper: upperAscii, lower: lowerAscii, atlasAddresses }
 				)
 				.orderBy(addressOrder, 'ASC')
 				.limit(take)

@@ -57,7 +57,9 @@ export function ArchiveFindings({
 	const faults = getArchiveFaultCount(source);
 	const reasons = getArchiveFaultGroups(source);
 	const hasClassifiedCount =
-		faults !== null && summary?.archiveFaultCount != null;
+		faults !== null &&
+		summary?.attributionVersion === 2 &&
+		summary.archiveFaultCount != null;
 	const count =
 		hasClassifiedCount && (summary?.knownAffectedCheckpointCount ?? 0) > 0
 			? summary?.knownAffectedCheckpointCount
@@ -66,7 +68,7 @@ export function ArchiveFindings({
 		<div className="archive-findings-compact">
 			{faults === 0 ? (
 				<strong className="archive-findings-clear">
-					No unresolved archive faults
+					No confirmed content faults
 				</strong>
 			) : (
 				<>
@@ -127,6 +129,41 @@ export function ArchiveFindings({
 					)}
 				</>
 			)}
+			{summary?.attributionVersion === 2 &&
+				(summary.httpResponseFailureCount ?? 0) > 0 && (
+					<details>
+						<summary>
+							{formatInteger(summary.httpResponseFailureCount!)} unsuccessful
+							HTTP responses
+						</summary>
+						<p>
+							These requests received a response, not proof of corrupt archive
+							content. A missing promised object can still be a coverage
+							problem.
+						</p>
+						<ul className="archive-failure-reasons">
+							{summary.groups
+								.filter((g) => g.attribution === 'http_response')
+								.map((reason, index) => (
+									<ReasonRow key={index} reason={reason} expanded />
+								))}
+						</ul>
+					</details>
+				)}
+			{summary?.attributionVersion === 2 &&
+				(summary.inconclusiveFailureCount ?? 0) > 0 && (
+					<small>
+						{formatInteger(summary.inconclusiveFailureCount!)} inconclusive
+						checks; the cause was not established.
+					</small>
+				)}
+			{summary?.attributionVersion === 2 &&
+				(summary.scannerIssueFindingCount ?? 0) > 0 && (
+					<small>
+						{formatInteger(summary.scannerIssueFindingCount!)} historical
+						findings show a scanner-side problem.
+					</small>
+				)}
 			<ArchiveListingRanges source={source} />
 			{source.mismatchCheckpointProofs > 0 && (
 				<small>

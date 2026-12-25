@@ -1,11 +1,11 @@
-import { isHistoryArchiveInconclusiveTransportFailure } from 'shared';
+import { classifyArchiveObservation } from 'shared';
 import type { ArchiveSource } from './archive-inventory-model';
 type Source = Pick<ArchiveSource, 'archiveEvidenceFailures' | 'failureSummary'>;
 export function getArchiveFaultGroups(source: Source) {
 	return (source.failureSummary?.groups ?? []).filter((reason) =>
-		reason.attribution
+		source.failureSummary?.attributionVersion === 2 && reason.attribution
 			? reason.attribution === 'archive_fault'
-			: !isHistoryArchiveInconclusiveTransportFailure(reason)
+			: classifyArchiveObservation(reason) === 'archive_fault'
 	);
 }
 export function getArchiveFaultCount(source: Source): number | null {
@@ -14,6 +14,7 @@ export function getArchiveFaultCount(source: Source): number | null {
 	if (!summary || summary.status === 'unavailable') return null;
 	const value = summary.archiveFaultCount;
 	if (
+		summary.attributionVersion === 2 &&
 		value != null &&
 		summary.remoteFailureCount === source.archiveEvidenceFailures
 	)

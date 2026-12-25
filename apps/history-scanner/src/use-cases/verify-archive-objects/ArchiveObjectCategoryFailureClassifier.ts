@@ -1,6 +1,6 @@
 import type { HistoryArchiveObjectFailureDTO } from '../../domain/scan/ScanCoordinatorService.js';
 import { ParsedHistoryRegistrationConflictError } from '../../infrastructure/services/ParsedHistoryRegistrationConflictError.js';
-import { isArchiveXdrError } from '../../domain/scanner/hash-worker.js';
+import { isArchiveXdrError } from '../../domain/scanner/ArchiveXdrError.js';
 import {
 	archiveAvailabilityFailure,
 	archiveEvidenceFailure,
@@ -37,11 +37,18 @@ export function classifyCategoryVerificationFailure(
 			errorType: 'category_scanner_failure'
 		});
 	}
-	if (
-		error instanceof ParsedHistoryRegistrationConflictError ||
-		isArchiveXdrError(error) ||
-		hasErrorCode(error, contentErrorCodes)
-	) {
+	if (error instanceof ParsedHistoryRegistrationConflictError) {
+		// Our stored identity and this batch disagree. Neither input is an
+		// independent reference for deciding which one is incorrect.
+		// Preserve the non-retryable discrepancy and its history; the public
+		// attribution classifier does not equate this channel with source blame.
+		return archiveEvidenceFailure({
+			error,
+			errorType: 'parsed_history_registration_conflict',
+			httpStatus
+		});
+	}
+	if (isArchiveXdrError(error) || hasErrorCode(error, contentErrorCodes)) {
 		return archiveEvidenceFailure({
 			error,
 			errorType: 'category_content_invalid',

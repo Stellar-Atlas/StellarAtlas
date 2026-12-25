@@ -84,7 +84,7 @@ function fixture(current: ExpertDirectoryCheckpoint | null = checkpoint) {
 	const search = jest.fn<
 		ReturnType<ImportedDirectoryReader['search']>,
 		Parameters<ImportedDirectoryReader['search']>
-	>(async ({ prefix, after, take, atlasAddresses }) => ({
+	>(async ({ prefix, after, take, atlasAddresses, tag }) => ({
 		checkpoint: current,
 		entries: rows
 			.filter(
@@ -92,6 +92,7 @@ function fixture(current: ExpertDirectoryCheckpoint | null = checkpoint) {
 					row.address > after &&
 					(atlasAddresses.includes(row.address) ||
 						(row.state === 'active' &&
+							(!tag || row.tags.includes(tag)) &&
 							[row.address, row.name, row.domain].some((value) =>
 								value?.toLowerCase().startsWith(prefix)
 							)))
@@ -136,6 +137,17 @@ function fixture(current: ExpertDirectoryCheckpoint | null = checkpoint) {
 }
 
 describe('account directory routes', () => {
+	it('requires explicit browsing, keeps tag and prefix on one source and validates filters', async () => {
+		const { app } = fixture();
+		const get = (query: Record<string, string>) => request(app).get(directoryRoutePrefix)
+			.query({ network: 'mainnet', ...query });
+		const browse = await get({ browse: 'all', limit: '1' }).expect(200);
+		expect(browse.body.nextCursor).toBe(first);
+		const tagged = await get({ tag: 'custodian', q: 'atlas' }).expect(200);
+		expect(tagged.body.items.map((item: { address: string }) => item.address)).toEqual([third, fourth]);
+		await get({ tag: 'bad tag' }).expect(400);
+		await get({ browse: 'all', tag: 'unsafe' }).expect(400);
+	});
 	it('returns attributed observations and conflicts separately for the requested network', async () => {
 		const { app } = fixture();
 		const path = directoryRoutePrefix + '/' + first;

@@ -1,4 +1,6 @@
 import {
+	classifyArchiveObservation,
+	type ArchiveObservationAttribution,
 	isHistoryArchiveInconclusiveTransportFailure,
 	normalizeHistoryArchiveRootUrl,
 	type HistoryArchiveEvidenceV2
@@ -36,6 +38,7 @@ export interface ArchiveObservedReport {
 		readonly failureChannel:
 			'archive_evidence' | 'archive_availability' | 'unknown';
 		readonly inconclusiveTransport: boolean;
+		readonly attribution: ArchiveObservationAttribution;
 	} | null;
 }
 
@@ -159,15 +162,27 @@ export function projectArchiveVerificationObservations(input: {
 			const objectUrl = objectIdentity(item.object.objectUrl, root);
 			invalidObjectIdentity ||= objectUrl === null;
 			const finding = item.retainedFinding;
+			// A retained finding is one observation; do not fill its unknown
+			// response status or reason from a different, later attempt.
+			const detail = finding
+				? {
+						failureChannel: finding.failureChannel,
+						errorType: finding.errorType,
+						errorMessage: finding.errorMessage,
+						httpStatus: finding.httpStatus
+					}
+				: {
+						errorType: item.object.error?.type,
+						errorMessage: item.object.error?.message,
+						httpStatus: item.object.error?.httpStatus
+					};
 			const evidence = {
 				observedAt: finding?.observedAt ?? item.object.updatedAt,
 				checkpointLedger: item.object.checkpointLedger,
 				failureChannel: finding?.failureChannel ?? ('unknown' as const),
-				inconclusiveTransport: isHistoryArchiveInconclusiveTransportFailure({
-					errorType: finding?.errorType ?? item.object.error?.type,
-					errorMessage: finding?.errorMessage ?? item.object.error?.message,
-					httpStatus: finding?.httpStatus ?? item.object.error?.httpStatus
-				})
+				attribution: classifyArchiveObservation(detail),
+				inconclusiveTransport:
+					isHistoryArchiveInconclusiveTransportFailure(detail)
 			};
 			const same =
 				objectUrl === null

@@ -1,6 +1,49 @@
-import { isHistoryArchiveInconclusiveTransportFailure as inconclusive } from '../src/history-archive-failure-attribution.js';
+import {
+	classifyArchiveObservation,
+	isHistoryArchiveInconclusiveTransportFailure as inconclusive
+} from '../src/history-archive-failure-attribution.js';
 
 describe('archive failure attribution', () => {
+	it.each([
+		['archive_transport_error', 'connect ENETUNREACH', null, 'inconclusive'],
+		['HttpError', 'getaddrinfo ENOTFOUND', null, 'inconclusive'],
+		['archive_transport_error', 'socket timeout', 200, 'inconclusive'],
+		['archive_http_error', 'access denied', 403, 'http_response'],
+		['archive_http_error', 'not found', 404, 'http_response'],
+		['archive_http_error', 'rate limited', 429, 'http_response'],
+		[
+			'archive_destination_refused',
+			'blocked by public archive policy',
+			null,
+			'scanner_issue'
+		],
+		['bucket_verification_failed', 'write ENOSPC', 200, 'scanner_issue'],
+		['bucket_verification_failed', 'Wrong bucket hash', 200, 'archive_fault'],
+		[
+			'invalid_checkpoint_state',
+			'Checkpoint state response must be a JSON object',
+			200,
+			'archive_fault'
+		],
+		[
+			'category_content_invalid',
+			'code=parsed_history_conflict',
+			200,
+			'inconclusive'
+		],
+		['unknown', 'unspecified', null, 'inconclusive']
+	] as const)(
+		'separates public observations: %s %s',
+		(errorType, errorMessage, httpStatus, expected) =>
+			expect(
+				classifyArchiveObservation({
+					failureChannel: 'archive_evidence',
+					errorType,
+					errorMessage,
+					httpStatus
+				})
+			).toBe(expected)
+	);
 	it.each([
 		{
 			errorType: 'archive_transport_error',

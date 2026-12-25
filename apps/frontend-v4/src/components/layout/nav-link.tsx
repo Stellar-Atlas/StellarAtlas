@@ -11,7 +11,8 @@ interface NavLinkProps {
 
 export function NavLink({ href, label }: NavLinkProps): React.JSX.Element {
 	const pathname = usePathname();
-	const isActive = href === '/' ? pathname === href : pathname.startsWith(href);
+	const isActive = href === '/' ? pathname === href :
+		pathname.startsWith(href) && !(href === '/explorer' && pathname === '/explorer/address-directory');
 	const prewarm = href === '/archives'
 		? prewarmArchiveInventorySnapshot
 		: undefined;
@@ -20,6 +21,7 @@ export function NavLink({ href, label }: NavLinkProps): React.JSX.Element {
 		<Link
 			className={isActive ? 'nav-link active' : 'nav-link'}
 			href={href}
+			prefetch={href === '/explorer/address-directory' ? false : undefined}
 			onFocus={prewarm}
 			onPointerEnter={prewarm}
 		>

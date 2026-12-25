@@ -30,7 +30,7 @@ export const nextArchiveFailureSummaryRootSql = `
 			or snapshot."lastAttemptAt" <= now() - interval '5 minutes')
 		and (snapshot.summary is null or snapshot."computedAt" is null
 			or snapshot."lastErrorCode" is not null
-			or snapshot.summary->>'attributionVersion' is distinct from '1'
+			or snapshot.summary->>'attributionVersion' is distinct from '2'
 			or snapshot."sourceRootRevision"::text is distinct from source."rootRevision"
 			or snapshot."sourceRetainedRevision" is distinct from source."retainedRevision"
 			or snapshot."sourceQueryHash" is distinct from $1::text
@@ -90,15 +90,14 @@ export async function refreshNextKnownArchiveFailureSummary(
 ): Promise<{ root: string; errorCode: string | null } | null> {
 	if (!(await archiveFailureSummarySchema(database.manager)).versionedReady)
 		return null;
-	const candidates = await database.query<{
-		archiveUrlIdentity: string;
-		rootRevision: string;
-		retainedRevision: string;
-		snapshotWriteVersion: string | null;
-	}[]>(
-		nextArchiveFailureSummaryRootSql,
-		[queryFingerprint]
-	);
+	const candidates = await database.query<
+		{
+			archiveUrlIdentity: string;
+			rootRevision: string;
+			retainedRevision: string;
+			snapshotWriteVersion: string | null;
+		}[]
+	>(nextArchiveFailureSummaryRootSql, [queryFingerprint]);
 	const candidate = candidates[0];
 	if (candidate === undefined) return null;
 	if (!isArchiveFailureSummaryRootRevision(candidate.rootRevision))
@@ -112,7 +111,7 @@ export async function refreshNextKnownArchiveFailureSummary(
 			root,
 			knownArchiveFailureSummaryTimeoutMs.refresh
 		);
-		if (summary.computedAt === null || summary.attributionVersion !== 1) {
+		if (summary.computedAt === null || summary.attributionVersion !== 2) {
 			summary = null;
 			errorCode = 'SUMMARY_REFRESH_FAILED';
 		}
@@ -123,19 +122,16 @@ export async function refreshNextKnownArchiveFailureSummary(
 		await manager.query(
 			"select set_config('statement_timeout','1500',true),set_config('lock_timeout','250',true)"
 		);
-		await manager.query(
-			persistArchiveFailureSummarySnapshotSql,
-			[
-				root,
-				summary === null ? null : JSON.stringify(summary),
-				summary?.computedAt ?? null,
-				errorCode,
-				candidate.rootRevision,
-				candidate.retainedRevision,
-				queryFingerprint,
-				candidate.snapshotWriteVersion
-			]
-		);
+		await manager.query(persistArchiveFailureSummarySnapshotSql, [
+			root,
+			summary === null ? null : JSON.stringify(summary),
+			summary?.computedAt ?? null,
+			errorCode,
+			candidate.rootRevision,
+			candidate.retainedRevision,
+			queryFingerprint,
+			candidate.snapshotWriteVersion
+		]);
 	});
 	return { root, errorCode };
 }
