@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { classifyArchiveObservation } from 'shared';
 import { inject, injectable } from 'inversify';
 import { err, ok, Result } from 'neverthrow';
 import type { HistoryArchiveObject } from '../../domain/history-archive-object/HistoryArchiveObject.js';
@@ -6,7 +7,6 @@ import type { HistoryArchiveCheckpointProofRepository } from '../../domain/histo
 import type { HistoryArchiveObjectFailure } from '../../domain/history-archive-object/HistoryArchiveObjectRepository.js';
 import type { HistoryArchiveObjectRepository } from '../../domain/history-archive-object/HistoryArchiveObjectRepository.js';
 import type { HistoryArchiveStateRepository } from '../../domain/history-archive-state/HistoryArchiveStateRepository.js';
-import type { HistoryArchiveStateStatus } from '../../domain/history-archive-state/HistoryArchiveStateSnapshot.js';
 import {
 	getHistoryArchiveObjectRetryPolicy,
 	shouldThrottleHistoryArchiveObjectHost
@@ -199,7 +199,11 @@ export class FailHistoryArchiveObject {
 			now: new Date(),
 			objectType: object.objectType
 		});
-		if (isRemoteHistoryArchiveStateFailure(object)) {
+		const observation = classifyArchiveObservation(object);
+		if (
+			object.objectType === 'history-archive-state' &&
+			(observation === 'archive_fault' || observation === 'http_response')
+		) {
 			await this.stateRepository.saveFailure({
 				archiveUrl: object.archiveUrl,
 				errorMessage:
@@ -209,7 +213,7 @@ export class FailHistoryArchiveObject {
 				observedAt: object.updatedAt ?? new Date(),
 				source: 'history-scanner',
 				stateUrl: object.objectUrl,
-				status: mapHistoryArchiveStateFailureStatus(object.errorType)
+				status: observation === 'archive_fault' ? 'invalid' : 'unreachable'
 			});
 		}
 		await this.eventRecorder.recordDurably(object, {
@@ -226,25 +230,6 @@ export class FailHistoryArchiveObject {
 			object.remoteId
 		]);
 	}
-}
-
-function isRemoteHistoryArchiveStateFailure(object: {
-	readonly failureChannel: string | null;
-	readonly objectType: string;
-}): boolean {
-	return (
-		object.objectType === 'history-archive-state' &&
-		(object.failureChannel === 'archive_evidence' ||
-			object.failureChannel === 'archive_availability')
-	);
-}
-
-function mapHistoryArchiveStateFailureStatus(
-	errorType: string | null
-): Exclude<HistoryArchiveStateStatus, 'available'> {
-	return errorType === 'invalid_history_archive_state'
-		? 'invalid'
-		: 'unreachable';
 }
 
 function toRetryAfterUntil(

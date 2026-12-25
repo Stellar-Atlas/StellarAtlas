@@ -10,6 +10,7 @@ const source = {
 	unclassifiedFailures: 0
 } as ArchiveSource;
 const summary = {
+	attributionVersion: 2 as const,
 	status: 'current' as const,
 	computedAt: '2026-09-07T00:00:00Z',
 	limit: 20,
@@ -17,7 +18,8 @@ const summary = {
 	remainingGroupCount: 0,
 	remainingFailureCount: 0,
 	remoteFailureCount: 10,
-	archiveFaultCount: 10,
+	archiveFaultCount: 0,
+	httpResponseFailureCount: 10,
 	inconclusiveFailureCount: 0,
 	workerIssueCount: 84,
 	knownAffectedCheckpointCount: 7,
@@ -30,7 +32,7 @@ const summary = {
 			errorMessage: 'Remote archive returned HTTP 503',
 			httpStatus: 503,
 			count: 10,
-			attribution: 'archive_fault' as const
+			attribution: 'http_response' as const
 		}
 	] as const
 };
@@ -39,9 +41,9 @@ describe('archive findings attribution', () => {
 		const html = renderToStaticMarkup(
 			<ArchiveFindings source={{ ...source, failureSummary: summary }} />
 		);
-		expect(html).toContain('7 checkpoints with archive findings');
+		expect(html).toContain('10 unsuccessful HTTP responses');
 		expect(html).toContain('SCP · HTTP 503');
-		expect(html).toContain('<summary>Exact responses</summary>');
+		expect(html).toContain('No confirmed content faults');
 		expect(html).toContain('Remote archive returned HTTP 503');
 		expect(html).not.toContain('84');
 		expect(html).not.toContain('replacement used');
@@ -54,6 +56,7 @@ describe('archive findings attribution', () => {
 				failureSummary: {
 					...summary,
 					archiveFaultCount: 0,
+					httpResponseFailureCount: 0,
 					inconclusiveFailureCount: 10,
 					knownAffectedCheckpointCount: 0,
 					groups: [
@@ -68,7 +71,7 @@ describe('archive findings attribution', () => {
 				}
 			};
 			const html = renderToStaticMarkup(<ArchiveFindings source={row} />);
-			expect(html).toContain('No unresolved archive faults');
+			expect(html).toContain('No confirmed content faults');
 			expect(html).not.toContain(message);
 			expect(html).not.toContain('HTTP 200');
 		}

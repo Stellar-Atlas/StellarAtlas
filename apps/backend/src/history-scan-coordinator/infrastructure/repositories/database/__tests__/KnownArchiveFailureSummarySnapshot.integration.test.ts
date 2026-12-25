@@ -18,18 +18,18 @@ const other = 'https://z.example/history';
 const summary = () => ({
 	...emptyArchiveFailureSummary(new Date()),
 	remoteFailureCount: 5,
-	archiveFaultCount: 5,
-	knownAffectedCheckpointCount: 2,
+	httpResponseFailureCount: 5,
+	httpAffectedCheckpointCount: 2,
 	groups: [
 		{
-			attribution: 'archive_fault' as const,
+			attribution: 'http_response' as const,
 			objectType: 'scp' as const,
 			failureChannel: 'archive_availability' as const,
 			errorType: 'archive_http_error',
 			errorMessage: 'HTTP 404',
 			httpStatus: 404,
 			count: 5,
-			knownAffectedCheckpointCount: 2,
+			httpAffectedCheckpointCount: 2,
 			unknownCheckpointFailureCount: 0
 		}
 	],
@@ -99,7 +99,7 @@ describe('shared exact failure-summary snapshots', () => {
 			)
 		).toHaveLength(1);
 		expect(spy.mock.calls.length).toBeLessThanOrEqual(2); // one cached schema readiness check at most
-		expect(values[0].failureSummary?.knownAffectedCheckpointCount).toBe(2);
+		expect(values[0].failureSummary?.httpAffectedCheckpointCount).toBe(2);
 		expect(values[1].failureSummary).toMatchObject({
 			status: 'current',
 			remoteFailureCount: 0,
@@ -210,8 +210,8 @@ describe('shared exact failure-summary snapshots', () => {
 		expect(await refresh(db, load)).toEqual({ root, errorCode: null });
 		expect(load).toHaveBeenCalledTimes(1);
 		expect((await read(db.manager, [root])).get(root)).toMatchObject({
-			attributionVersion: 1,
-			archiveFaultCount: 5
+			attributionVersion: 2,
+			httpResponseFailureCount: 5
 		});
 	});
 });

@@ -1,7 +1,7 @@
 import { ParsedHistoryRegistrationConflictError } from '../../../infrastructure/services/ParsedHistoryRegistrationConflictError.js';
 import { classifyCategoryVerificationFailure } from '../ArchiveObjectCategoryFailureClassifier.js';
 
-it('classifies a parsed-history content conflict as archive evidence', () => {
+it('records a stored identity conflict without blaming the archive', () => {
 	const conflict = new ParsedHistoryRegistrationConflictError(
 		'Parsed ledger header content conflicts with its stored identity',
 		'stored-value-conflict',
@@ -10,7 +10,7 @@ it('classifies a parsed-history content conflict as archive evidence', () => {
 
 	expect(classifyCategoryVerificationFailure(conflict, 200)).toMatchObject({
 		errorMessage: conflict.message + '; cause: code=parsed_history_conflict',
-		errorType: 'category_content_invalid',
+		errorType: 'parsed_history_registration_conflict',
 		failureChannel: 'archive_evidence',
 		httpStatus: 200
 	});

@@ -19,7 +19,11 @@ import type {
 	PublicWorkerStatus
 } from '@api/types';
 import { PageHeading } from '@components/layout/page-heading';
-import { RouteLoadingPanel } from '@components/layout/route-fallbacks';
+import {
+	StatusSnapshot,
+	rememberReadings,
+	type StatusReadings
+} from '@components/status/status-snapshot';
 import { StatusDashboardLive } from '@components/status/status-dashboard-live';
 import { createEmptyFullHistoryLedgerCloseMetaStateStatus } from '@api/full-history-state-status';
 
@@ -33,6 +37,10 @@ const archiveFetchOptions = {
 	cache: 'no-store',
 	timeoutMs: 8_000
 } as const;
+
+// One process-local summary of public readings only. Never retain the long
+// archive list, request context or a synthetic "checked" timestamp.
+let previousReadings: StatusReadings = {};
 
 async function StatusRouteContent(): Promise<React.JSX.Element> {
 	const emptyArchiveObjects = buildEmptyArchiveQueue();
@@ -67,13 +75,14 @@ async function StatusRouteContent(): Promise<React.JSX.Element> {
 			)
 		]);
 
+	previousReadings = rememberReadings(previousReadings, {
+		api: api.value,
+		dataQuality: dataQuality.value,
+		workers: workers.value,
+		archiveSummary: archiveSummary.available ? archiveSummary.value : undefined
+	});
 	return (
-		<main className="shell">
-			<PageHeading
-				description="Current public API, network scan records, archive evidence checks, scanner runtime, and archive activity."
-				eyebrow="Operations"
-				title="Status"
-			/>
+		<>
 			<StatusDashboardLive
 				api={api.value}
 				archiveEvents={archiveEvents}
@@ -89,7 +98,13 @@ async function StatusRouteContent(): Promise<React.JSX.Element> {
 				scanLogsAvailable={false}
 				workers={workers.value}
 			/>
-		</main>
+			{Object.keys(previousReadings).length > 0 && (
+				<details>
+					<summary>Last recorded readings at page load</summary>
+					<StatusSnapshot readings={previousReadings} />
+				</details>
+			)}
+		</>
 	);
 }
 
@@ -369,8 +384,15 @@ function buildEmptyArchiveQueue(): PublicHistoryArchiveObjectQueue {
 
 export default function StatusPage(): React.JSX.Element {
 	return (
-		<Suspense fallback={<RouteLoadingPanel />}>
-			<StatusRouteContent />
-		</Suspense>
+		<main className="shell">
+			<PageHeading
+				description="Current public API, network scan records, archive evidence checks, scanner runtime, and archive activity."
+				eyebrow="Operations"
+				title="Status"
+			/>
+			<Suspense fallback={<StatusSnapshot readings={previousReadings} />}>
+				<StatusRouteContent />
+			</Suspense>
+		</main>
 	);
 }

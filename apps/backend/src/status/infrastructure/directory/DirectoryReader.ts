@@ -31,6 +31,7 @@ export interface ImportedDirectoryReader {
 	lookup(address: string): Promise<ImportedDirectorySnapshot>;
 	search(input: {
 		readonly prefix: string;
+		readonly tag?: string;
 		readonly after: string;
 		readonly take: number;
 		readonly atlasAddresses: readonly string[];
@@ -84,10 +85,16 @@ export class DirectoryReader {
 		network: DirectoryNetwork,
 		query: unknown,
 		after: unknown,
-		requestedLimit: unknown
+		requestedLimit: unknown,
+		tag?: unknown,
+		browse?: unknown
 	) {
 		const atlas = this.forNetwork(network);
-		const prefix = readPrefix(query);
+		if (tag !== undefined && (typeof tag !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$(?!\s)/.test(tag)))
+			throw new DirectoryInputError('Use an exact directory tag');
+		if (browse !== undefined && (browse !== 'all' || query !== undefined || tag !== undefined))
+			throw new DirectoryInputError('Use browse=all without other filters');
+		const prefix = query === undefined && (tag || browse) ? '' : readPrefix(query);
 		const cursor = readCursor(after);
 		const limit = readLimit(requestedLimit);
 		const take = limit + 1;
@@ -95,6 +102,7 @@ export class DirectoryReader {
 			.filter(
 				(entry) =>
 					entry.address > cursor &&
+					(!tag || entry.tags.includes(tag)) &&
 					[entry.address, entry.name, entry.domain].some(
 						(value) => value !== null && foldAscii(value).startsWith(prefix)
 					)
@@ -103,6 +111,7 @@ export class DirectoryReader {
 			.sort()
 			.slice(0, take);
 		const snapshot = await this.imported.search({
+			...(tag ? { tag } : {}),
 			prefix,
 			after: cursor,
 			take,
@@ -129,6 +138,8 @@ export class DirectoryReader {
 			);
 		return {
 			network,
+			...(tag ? { tag } : {}),
+			...(browse ? { browse } : {}),
 			items,
 			nextCursor:
 				addresses.length > limit ? items[items.length - 1]!.address : null,

@@ -81,7 +81,7 @@ export async function readKnownArchiveFailureSummarySnapshots(
 				continue;
 			}
 			const summary = parseKnownArchiveFailureSummary(row.summary);
-			if (summary.attributionVersion !== 1) {
+			if (summary.attributionVersion !== 2) {
 				values.set(row.archiveUrlIdentity, unavailableArchiveFailureSummary);
 				continue;
 			}

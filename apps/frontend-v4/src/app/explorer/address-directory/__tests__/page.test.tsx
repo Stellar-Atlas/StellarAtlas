@@ -25,7 +25,7 @@ const evidence = {
 };
 const fetchMock = jest.fn<typeof fetch>();
 
-async function render(searchParams: { q?: string; cursor?: string } = {}) {
+async function render(searchParams: { q?: string; cursor?: string; tag?: string } = {}) {
 	const page = await Page({ searchParams: Promise.resolve(searchParams) });
 	return new Promise<string>((resolve, reject) => {
 		const stream = new PassThrough();
@@ -46,14 +46,26 @@ beforeEach(() => {
 
 afterEach(() => { jest.restoreAllMocks(); });
 
-test('renders two direct nav links and search examples without an API request on entry', async () => {
+test('browses one bounded page and rejects malformed filters before querying', async () => {
+	fetchMock.mockResolvedValueOnce(Response.json({ network: 'mainnet', upstream, items: [evidence], nextCursor: null }));
 	const html = await render();
 	expect(html).toContain('action="/explorer/address-directory"');
 	expect(html).toContain('Name, domain or Stellar address');
-	expect(html).toContain('/explorer/address-directory?q=stellar');
+	expect(html).toContain('/explorer/address-directory?tag=custodian');
 	expect(html.match(/href="\/explorer\/address-directory"[^>]*>Address directory<\/a>/g)).toHaveLength(2);
-	expect(await render({ q: 'st' })).toContain('Enter a search of 3–80 characters.');
-	expect(fetchMock).not.toHaveBeenCalled();
+	expect(await render({ q: 'st' })).toContain('3–80 characters');
+	expect(await render({ tag: 'x&y' })).toContain('valid tag');
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+	expect(fetchMock.mock.calls[0]?.[0]).toContain('browse=all&limit=20');
+});
+
+test('shows attributed warning tags and keeps the active filter across pages', async () => {
+	const row = { ...evidence, imported: { ...imported, tags: ['unsafe'] } };
+	fetchMock.mockResolvedValueOnce(Response.json({ network: 'mainnet', upstream, tag: 'unsafe', items: [row], nextCursor: contract }));
+	const html = await render({ tag: 'unsafe', q: 'stellar' });
+	expect(html).toContain('data-warning="true"');
+	expect(html).toContain(`q=stellar&amp;tag=unsafe&amp;cursor=${contract}`);
+	expect(fetchMock.mock.calls[0]?.[0]).toContain('q=stellar&tag=unsafe&limit=20');
 });
 
 test('searches a literal prefix, links a contract and keeps the same query in pagination', async () => {
@@ -86,6 +98,7 @@ test('uses exact lookup for an account and renders differing labels as separate 
 	);
 	expect(html).toContain(`href="/explorer/accounts/${account}"`);
 	expect(html).toContain('Different name');
+	expect(html).toContain('Federation name');
 	expect(html).toContain('StellarBroker Router');
 	expect(html).toContain('Sources disagree.');
 });

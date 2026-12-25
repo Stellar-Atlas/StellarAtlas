@@ -14,7 +14,9 @@ export function directoryRouter(reader: DirectoryReader): Router {
 				network(request),
 				request.query.q,
 				request.query.cursor,
-				request.query.limit
+				request.query.limit,
+				request.query.tag,
+				request.query.browse
 			)
 		)
 	);

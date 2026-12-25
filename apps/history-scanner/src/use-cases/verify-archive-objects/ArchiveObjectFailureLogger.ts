@@ -1,4 +1,5 @@
 import type { Logger } from 'logger';
+import { classifyArchiveObservation } from 'shared';
 import type { HistoryArchiveObjectFailureDTO } from '../../domain/scan/ScanCoordinatorService.js';
 
 export function logArchiveObjectFailure(
@@ -12,16 +13,17 @@ export function logArchiveObjectFailure(
 		httpStatus: failure.httpStatus ?? null,
 		remoteId
 	};
-	if (failure.failureChannel === 'scanner_issue') {
+	const attribution = classifyArchiveObservation(failure);
+	if (attribution === 'scanner_issue') {
 		logger.error('History archive scanner failed locally', context);
 		return;
 	}
-	if (failure.failureChannel === 'archive_availability') {
-		logger.warn(
-			'Remote history archive object is temporarily unavailable',
-			context
-		);
-		return;
-	}
-	logger.warn('History archive object failed integrity verification', context);
+	logger.warn(
+		attribution === 'http_response'
+			? 'History archive request received an unsuccessful HTTP response'
+			: attribution === 'archive_fault'
+				? 'History archive object failed integrity verification'
+				: 'History archive check was inconclusive; fault location is unknown',
+		context
+	);
 }

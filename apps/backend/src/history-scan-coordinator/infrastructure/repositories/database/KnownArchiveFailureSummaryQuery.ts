@@ -6,7 +6,7 @@ import {
 import Ajv from 'ajv';
 import validator from 'validator';
 import { sanitizePublicInfrastructureText } from '../../mappers/PublicScanErrorMapper.js';
-import { historyArchiveInconclusiveTransportFailureSql } from './HistoryArchiveFailureAttributionSql.js';
+import { archiveObservationAttributionSql } from './HistoryArchiveFailureAttributionSql.js';
 
 const ajv = new Ajv();
 ajv.addFormat('date-time', { type: 'string', validate: validator.isRFC3339 });
@@ -22,8 +22,7 @@ type KnownArchiveFailureSummaryTimeoutMs =
 export async function queryKnownArchiveFailureSummary(
 	dataSource: DataSource,
 	archiveUrlIdentity: string,
-	statementTimeoutMs: KnownArchiveFailureSummaryTimeoutMs =
-		knownArchiveFailureSummaryTimeoutMs.request
+	statementTimeoutMs: KnownArchiveFailureSummaryTimeoutMs = knownArchiveFailureSummaryTimeoutMs.request
 ): Promise<KnownArchiveFailureSummaryV1> {
 	return dataSource.transaction('REPEATABLE READ', async (manager) => {
 		await manager.query('set transaction read only');
@@ -78,6 +77,27 @@ export function parseKnownArchiveFailureSummary(
 				(summary.inconclusiveFailureCount ?? 0))
 	)
 		throw new Error('Archive reason attribution is inconsistent');
+	if (summary.attributionVersion === 2) {
+		const counts = {
+			archive_fault: summary.archiveFaultCount,
+			http_response: summary.httpResponseFailureCount,
+			scanner_issue: summary.scannerIssueFindingCount,
+			inconclusive: summary.inconclusiveFailureCount
+		};
+		if (
+			Object.values(counts).some((n) => !Number.isSafeInteger(n)) ||
+			Object.values(counts).reduce<number>((sum, n) => sum + (n ?? 0), 0) !==
+				summary.remoteFailureCount ||
+			summary.groups.some((g) => !g.attribution) ||
+			Object.entries(counts).some(
+				([kind, n]) =>
+					summary.groups
+						.filter((g) => g.attribution === kind)
+						.reduce((sum, g) => sum + g.count, 0) > (n ?? 0)
+			)
+		)
+			throw new Error('Archive reason attribution is inconsistent');
+	}
 	return summary;
 }
 
@@ -123,32 +143,38 @@ export const knownArchiveFailureSummarySql = `
 		where retained."archiveUrlIdentity" = $1::text and retained."retainedOnly"
 	), unresolved as materialized (
 		select "objectType", "failureChannel", "errorType", "errorMessage", "httpStatus",
-			${historyArchiveInconclusiveTransportFailureSql('raw')} as inconclusive,
+			${archiveObservationAttributionSql('raw')} as attribution,
 			case when "objectType" in ('checkpoint-state','ledger','transactions','results','scp')
 				and "checkpointLedger" >= 63 and "checkpointLedger" % 64 = 63
 				then "checkpointLedger" else null end as "checkpointLedger"
 		from raw_unresolved raw
 	), totals as materialized (
-		select count(*) filter (where not inconclusive) as "archiveFaultCount",
-			count(*) filter (where inconclusive) as "inconclusiveFailureCount",
-			count(distinct "checkpointLedger") filter (where not inconclusive) as "knownAffectedCheckpointCount",
-			count(distinct "checkpointLedger") filter (where inconclusive) as "inconclusiveAffectedCheckpointCount",
-			count(*) filter (where not inconclusive and "checkpointLedger" is null) as "unknownCheckpointFailureCount"
+		select count(*) filter (where attribution = 'archive_fault') as "archiveFaultCount",
+			count(*) filter (where attribution = 'http_response') as "httpResponseFailureCount",
+			count(distinct "checkpointLedger") filter (where attribution = 'http_response') as "httpAffectedCheckpointCount",
+			count(*) filter (where attribution = 'scanner_issue') as "scannerIssueFindingCount",
+			count(*) filter (where attribution = 'inconclusive') as "inconclusiveFailureCount",
+			count(distinct "checkpointLedger") filter (where attribution = 'archive_fault') as "knownAffectedCheckpointCount",
+			count(distinct "checkpointLedger") filter (where attribution = 'inconclusive') as "inconclusiveAffectedCheckpointCount",
+			count(*) filter (where attribution = 'archive_fault' and "checkpointLedger" is null) as "unknownCheckpointFailureCount"
 		from unresolved
 	), grouped as materialized (
 		select "objectType", "failureChannel", "errorType", "errorMessage", "httpStatus", count(*) as count,
-			case when inconclusive then 'inconclusive' else 'archive_fault' end as attribution,
-			count(distinct "checkpointLedger") filter (where not inconclusive) as "knownAffectedCheckpointCount",
-			count(distinct "checkpointLedger") filter (where inconclusive) as "inconclusiveAffectedCheckpointCount",
-			count(*) filter (where not inconclusive and "checkpointLedger" is null) as "unknownCheckpointFailureCount"
+			attribution,
+			count(distinct "checkpointLedger") filter (where attribution = 'http_response') as "httpAffectedCheckpointCount",
+			count(distinct "checkpointLedger") filter (where attribution = 'archive_fault') as "knownAffectedCheckpointCount",
+			count(distinct "checkpointLedger") filter (where attribution = 'inconclusive') as "inconclusiveAffectedCheckpointCount",
+			count(*) filter (where attribution = 'archive_fault' and "checkpointLedger" is null) as "unknownCheckpointFailureCount"
 		from unresolved
-		group by "objectType", "failureChannel", "errorType", "errorMessage", "httpStatus", inconclusive
+		group by "objectType", "failureChannel", "errorType", "errorMessage", "httpStatus", attribution
 	), grouped_totals as (
 		select count(*) as "totalGroups", coalesce(sum(count), 0) as "totalFailures"
 		from grouped
 	), selected as materialized (
-		select * from grouped
-		order by attribution, count desc, "objectType", "failureChannel", "errorType" nulls first,
+		select * from (select grouped.*, row_number() over (
+			partition by attribution order by count desc, "objectType", "failureChannel", "errorType" nulls first,
+				"httpStatus" nulls first, "errorMessage" nulls first) as class_rank from grouped) ranked
+		order by (class_rank = 1) desc, attribution, count desc, "objectType", "failureChannel", "errorType" nulls first,
 			"httpStatus" nulls first, "errorMessage" nulls first
 		limit 20
 	), counts as (
@@ -158,10 +184,13 @@ export const knownArchiveFailureSummarySql = `
 	)
 	select jsonb_build_object(
 		'status', 'current', 'computedAt', now(), 'limit', 20,
-		'attributionVersion', 1,
+		'attributionVersion', 2,
 		'archiveFaultCount', totals."archiveFaultCount",
+		'httpResponseFailureCount', totals."httpResponseFailureCount",
+		'httpAffectedCheckpointCount', totals."httpAffectedCheckpointCount",
+		'scannerIssueFindingCount', totals."scannerIssueFindingCount",
 		'inconclusiveFailureCount', totals."inconclusiveFailureCount",
-		'groups', coalesce((select jsonb_agg(to_jsonb(selected) order by attribution, count desc,
+		'groups', coalesce((select jsonb_agg(to_jsonb(selected) - 'class_rank' order by attribution, count desc,
 			"objectType", "failureChannel", "errorType" nulls first, "httpStatus" nulls first,
 			"errorMessage" nulls first) from selected), '[]'::jsonb),
 		'totalGroups', grouped_totals."totalGroups",

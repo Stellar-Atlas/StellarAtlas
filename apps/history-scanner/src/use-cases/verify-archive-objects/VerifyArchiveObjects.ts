@@ -4,7 +4,11 @@ import { Url, type HttpService } from 'http-helper';
 import type { ExceptionLogger } from 'exception-logger';
 import type { JobMonitor } from 'job-monitor';
 import type { Logger } from 'logger';
-import { asyncSleep, mapUnknownToError } from 'shared';
+import {
+	asyncSleep,
+	classifyArchiveObservation,
+	mapUnknownToError
+} from 'shared';
 import type { HistoryArchiveWorkerStageDTO } from 'history-scanner-dto';
 import { HistoryArchiveStateValidator } from '../../domain/history-archive/HistoryArchiveStateValidator.js';
 import { BucketCache } from '../../domain/scanner/BucketCache.js';
@@ -42,6 +46,7 @@ import {
 import {
 	archiveAvailabilityFailure,
 	archiveEvidenceFailure,
+	describeArchiveFailure,
 	scannerIssueFailure
 } from './ArchiveObjectFailure.js';
 
@@ -372,7 +377,20 @@ export class VerifyArchiveObjects {
 				)
 				.finally(() => responseData.destroy());
 			if (verifyResult.isErr()) {
-				if (verifyResult.error.kind === 'source-stream') {
+				const fault = verifyResult.error;
+				const observation = classifyArchiveObservation({
+					errorType: 'bucket_verification_failed',
+					errorMessage: describeArchiveFailure(fault),
+					httpStatus: response.value.status
+				});
+				if (fault.kind === 'cache-storage' || observation === 'scanner_issue')
+					return err(
+						scannerIssueFailure({
+							error: fault,
+							errorType: 'bucket_cache_failure'
+						})
+					);
+				if (fault.kind === 'source-stream' || observation !== 'archive_fault') {
 					return err(
 						archiveAvailabilityFailure({
 							error: verifyResult.error,
@@ -382,17 +400,11 @@ export class VerifyArchiveObjects {
 					);
 				}
 				return err(
-					verifyResult.error.kind === 'content-verification'
-						? archiveEvidenceFailure({
-								error: verifyResult.error,
-								errorType: 'bucket_verification_failed',
-								httpStatus: response.value.status
-							})
-						: scannerIssueFailure({
-								error: verifyResult.error,
-								errorType: 'bucket_cache_failure',
-								httpStatus: null
-							})
+					archiveEvidenceFailure({
+						error: verifyResult.error,
+						errorType: 'bucket_verification_failed',
+						httpStatus: response.value.status
+					})
 				);
 			}
 

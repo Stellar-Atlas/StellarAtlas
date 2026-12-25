@@ -301,23 +301,35 @@ describe('FailHistoryArchiveObject', () => {
 		});
 	});
 
-	it('does not report worker failures as remote archive-state evidence', async () => {
-		const archiveObject = createRootObject();
-		archiveObject.status = 'failed';
-		archiveObject.attempts = 1;
-		archiveObject.errorMessage = 'Worker could not create a local file';
-		archiveObject.errorType = 'worker_setup_failure';
-		archiveObject.failureChannel = 'scanner_issue';
+	it.each([
+		[
+			'worker_setup_failure',
+			'scanner_issue',
+			'Worker could not create a local file'
+		],
+		['archive_transport_error', 'archive_availability', 'connect ENETUNREACH'],
+		['archive_transport_error', 'archive_evidence', 'getaddrinfo ENOTFOUND'],
+		['archive_transport_error', 'archive_evidence', 'write ENOSPC']
+	] as const)(
+		'does not change the root state on %s: %s %s',
+		async (type, channel, detail) => {
+			const archiveObject = createRootObject();
+			archiveObject.status = 'failed';
+			archiveObject.attempts = 1;
+			archiveObject.errorMessage = detail;
+			archiveObject.errorType = type;
+			archiveObject.failureChannel = channel;
 
-		await new FailHistoryArchiveObject(
-			objectRepository,
-			eventRecorder,
-			checkpointProofRepository,
-			stateRepository
-		).reconcilePersisted(archiveObject);
+			await new FailHistoryArchiveObject(
+				objectRepository,
+				eventRecorder,
+				checkpointProofRepository,
+				stateRepository
+			).reconcilePersisted(archiveObject);
 
-		expect(stateRepository.saveFailure).not.toHaveBeenCalled();
-	});
+			expect(stateRepository.saveFailure).not.toHaveBeenCalled();
+		}
+	);
 
 	it('surfaces a batched proof-refresh enqueue failure after recording durable evidence', async () => {
 		const archiveObject = new HistoryArchiveObject({

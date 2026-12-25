@@ -183,7 +183,21 @@ describe('archive source summary', () => {
 		expect(html).toContain('AccessDenied');
 		expect(html).toContain('Direct file checks');
 		expect(html).not.toContain('missing-file ranges');
+		expect(html).toContain('Older file checks can include scanner issues');
+		expect(html).not.toContain('are excluded');
 		expect(html).not.toContain('84');
+	});
+	it('distinguishes historical scanner issues and uncertain checks from HTTP responses', () => {
+		const group = {
+			failureChannel: 'archive_availability' as const,
+			errorType: 'archive_transport_error',
+			httpStatus: null
+		};
+		expect(describeArchiveFailure(group)).toContain('Inconclusive');
+		expect(describeArchiveFailure({ ...group, errorMessage: 'ENOSPC' })).toContain('Scanner issue');
+		expect(describeArchiveFailure(group, 'scanner_issue')).toContain('Scanner issue');
+		expect(describeArchiveFailure({ ...group, httpStatus: 401 })).toContain('authentication required');
+		expect(describeArchiveFailure({ ...group, httpStatus: 429 })).toContain('rate limit');
 	});
 	it('does not call a 403 proof of absence or a 404 rate limiting', () => {
 		const common = {
