@@ -1,6 +1,7 @@
 import { StrKey } from '@stellar/stellar-sdk';
 import type { EntityManager } from 'typeorm';
 import { runContractDiscovery } from '../ContractDiscoveryJob.js';
+import { ContractCatalogueStore } from '../ContractCatalogueStore.js';
 import {
 	discoverContracts, emptyDiscovery, planDiscovery, recentContractsQuery
 } from '../ContractDiscovery.js';
@@ -99,3 +100,50 @@ it('does no work when the lease is held and fences a stale checkpoint', async ()
 	expect(query.mock.calls.at(-1)?.[0]).toContain('revision = $2 AND resume_at > clock_timestamp()');
 	expect(query.mock.calls.at(-1)?.[1]?.[1]).toBe('8');
 });
+
+function verified(contractId: string): ContractProvenance {
+	const repository = 'example/contract';
+	return {
+		...sample(contractId), executable: 'wasm', wasmSha256: 'a'.repeat(64),
+		metadata: { sourceRepository: repository, homeDomain: null },
+		build: {
+			status: 'verified', record: {
+				repository, commit: 'b'.repeat(40), sourceUrl: 'https://github.com/example/contract',
+				workflowUrl: '', runUrl: null, attestationUrl: ''
+			}
+		}
+	};
+}
+
+it.each(['expired', 'current', 'write-failed'])(
+	'fences the catalogue and checkpoint together: %s', async outcome => {
+		const lease = { revision: '8', state: { ...emptyDiscovery, queue: ids.slice(0, 2) } };
+		const claim = jest.fn(async (sql: string) => sql.startsWith('INSERT') ? [lease] : []);
+		const save = jest.fn(async (sql: string) => {
+			if (sql.startsWith('WITH saved')) return outcome === 'expired' ? [] : [{ revision: '8' }];
+			if (sql.startsWith('INSERT') && outcome === 'write-failed') throw new Error('upsert failed');
+			return [];
+		});
+		// Distinct managers catch accidental use of a separate transaction.
+		const transaction = jest.fn()
+			.mockImplementationOnce(work => work({ query: claim }))
+			.mockImplementationOnce(work => work({ query: save }));
+		const manager = { transaction } as unknown as EntityManager;
+		const checkForDiscovery = jest.fn(async (id: string) => verified(id));
+		const job = runContractDiscovery({
+			manager, network, scopedRpc: false,
+			warehouse: { catalog: jest.fn(), query: jest.fn() },
+			catalogue: new ContractCatalogueStore(manager, network),
+			verifier: { checkForDiscovery, discoveryDelayMs: 0 }
+		});
+		if (outcome === 'expired') await expect(job).rejects.toThrow('lease expired');
+		else if (outcome === 'write-failed') await expect(job).rejects.toThrow('upsert failed');
+		else await job;
+		expect(checkForDiscovery).toHaveBeenCalledTimes(2);
+		expect(transaction).toHaveBeenCalledTimes(2);
+		expect(save.mock.calls[2]?.[0]).toContain('UPDATE contract_discovery');
+		const inserts = save.mock.calls.slice(3);
+		expect(inserts).toHaveLength(outcome === 'expired' ? 0 : outcome === 'current' ? 2 : 1);
+		for (const [sql] of inserts) expect(sql).toContain('INSERT INTO contract_verification_catalogue');
+	}
+);

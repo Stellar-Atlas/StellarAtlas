@@ -29,13 +29,11 @@ export class ContractCatalogueStore {
 		this.networkKey = catalogueNetworkKey(networkPassphrase);
 	}
 
-	async observe(value: ContractProvenance): Promise<void> {
+	async observe(value: ContractProvenance, transaction?: EntityManager): Promise<void> {
 		if (value.networkPassphrase !== this.networkPassphrase) return;
 		const item = projectCatalogueItem(value);
 		if (!item) return;
-		await this.manager.transaction(async (manager) => {
-			await manager.query("SET LOCAL statement_timeout = '1s'");
-			await manager.query("SET LOCAL lock_timeout = '250ms'");
+		const write = async (manager: EntityManager) => {
 			await manager.query(
 				`INSERT INTO contract_verification_catalogue AS existing
 					(network_key, contract_id, repository_key, observed_ledger,
@@ -63,6 +61,14 @@ export class ContractCatalogueStore {
 					JSON.stringify(item.build.record)
 				]
 			);
+		};
+		// A discovery checkpoint already holds the fenced lease row and applies
+		// the same local timeouts. Never take a second connection in that case.
+		if (transaction) return write(transaction);
+		await this.manager.transaction(async manager => {
+			await manager.query("SET LOCAL statement_timeout = '1s'");
+			await manager.query("SET LOCAL lock_timeout = '250ms'");
+			await write(manager);
 		});
 	}
 
