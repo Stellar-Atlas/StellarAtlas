@@ -41,6 +41,7 @@ type BatchWriter struct {
 	ingestedAt            time.Time
 	metadata              rowMetadata
 	tables                map[string]*tableBuffer
+	resumeRows            map[string]uint64
 	totalRows             uint64
 	holderIndexRows       map[string]holderIndexUpdate
 	holderIndexBytes      int
@@ -253,6 +254,19 @@ func (w *BatchWriter) finishEncodedRow(
 	table *tableBuffer,
 	encoded []byte,
 ) error {
+	if w.resumeRows != nil && table.nextRow < w.resumeRows[dataset] {
+		// Replay secondary indexes and logical counts, never send these rows
+		// to the physical dataset again. No suffix can have been buffered yet.
+		if table.bufferRows != 0 {
+			return fmt.Errorf("nonempty prefix buffer")
+		}
+		w.captureIndexes(ctx, dataset, ledgerSequence, table, encoded)
+		table.nativePrepared = nil
+		table.body.Reset()
+		table.nextRow++
+		w.totalRows++
+		return nil
+	}
 	route := w.offerEncoderRoute(dataset, table, encoded)
 	if typedNativeEnabled(w.limits, dataset) {
 		if err := w.appendTypedNative(dataset, table, ledgerSequence, encoded); err != nil {
@@ -262,6 +276,17 @@ func (w *BatchWriter) finishEncodedRow(
 		}
 	}
 	table.routeStats.accept(route, uint64(len(encoded))+1)
+	w.captureIndexes(ctx, dataset, ledgerSequence, table, encoded)
+	table.nextRow++
+	table.bufferRows++
+	w.totalRows++
+	if table.bufferRows >= w.limits.MaximumRows || table.body.Len() >= w.limits.MaximumBytes {
+		return w.flushTable(ctx, dataset, table)
+	}
+	return nil
+}
+
+func (w *BatchWriter) captureIndexes(ctx context.Context, dataset string, ledgerSequence uint32, table *tableBuffer, encoded []byte) {
 	if w.client.holderIndexEnabled {
 		if err := w.captureHolderIndexRow(
 			ctx,
@@ -281,14 +306,6 @@ func (w *BatchWriter) finishEncodedRow(
 			}
 		}
 	}
-	table.nextRow++
-	table.bufferRows++
-	w.totalRows++
-	if table.bufferRows >= w.limits.MaximumRows ||
-		table.body.Len() >= w.limits.MaximumBytes {
-		return w.flushTable(ctx, dataset, table)
-	}
-	return nil
 }
 
 func (w *BatchWriter) Flush(ctx context.Context) error {

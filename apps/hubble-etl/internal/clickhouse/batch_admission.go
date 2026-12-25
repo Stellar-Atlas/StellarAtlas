@@ -58,6 +58,7 @@ func decodeBatchAdmission(body []byte) (BatchAdmissionSnapshot, error) {
 			BatchID      string `json:"batch_id"`
 			SourceSHA256 string `json:"source_sha256"`
 			Status       string `json:"status"`
+			Abandoned    uint8  `json:"abandoned"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &row); err != nil {
 			return state, fmt.Errorf("decode batch admission manifest: %w", err)
@@ -71,6 +72,9 @@ func decodeBatchAdmission(body []byte) (BatchAdmissionSnapshot, error) {
 			state.Completed[row.BatchID] = row.SourceSHA256
 		case "started", "failed":
 			state.Incomplete[row.BatchID] = row.SourceSHA256
+			if row.Status == "failed" || row.Abandoned == 1 {
+				state.NeedsReview++
+			}
 		default:
 			return state, fmt.Errorf("ClickHouse returned an invalid batch status")
 		}
