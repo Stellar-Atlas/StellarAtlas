@@ -117,7 +117,10 @@ export function KnownArchiveEvidence({
 						}}
 					/>
 					<ArchiveSourceListingSummary root={sourceRoot} />
-					<ArchiveRadarObservationPanel archiveUrl={sourceRoot.archiveUrlIdentity} failures={liveEvidence.remoteFailures} />
+					<ArchiveRadarObservationPanel
+						archiveUrl={sourceRoot.archiveUrlIdentity}
+						failures={view.failures}
+					/>
 				</div>
 			) : null}
 			<div

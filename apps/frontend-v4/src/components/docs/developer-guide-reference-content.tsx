@@ -221,12 +221,39 @@ curl --fail-with-body --connect-timeout 5 --max-time 10 '${api}/v1/history-data/
 						<p>
 							Use the returned <code>nextBeforeLedger</code> as{' '}
 							<code>beforeLedger</code> with the same dataset and limit to
-							continue; stop when it is null. Check each output’s{' '}
-							<code>byteCount</code>, <code>mediaType</code> and{' '}
-							<code>schemaVersion</code> before choosing its returned{' '}
-							<code>downloadPath</code>. The{' '}
+							continue; stop when it is null. Read <code>availability</code>{' '}
+							for each entry in <code>batches[].outputs[]</code>. The listing
+							does not check files on disk. <code>byteCount</code> describes
+							the original output, not current storage use.
+						</p>
+						<ul>
+							<li>
+								<code>retained</code>: request <code>downloadPath</code> for
+								the stored file.
+							</li>
+							<li>
+								<code>on-demand</code>: use <code>downloadPath</code> as well.
+								The server may serve an existing file or reconstruct the
+								registered bytes before sending even a small range. A reconstructed
+								body carries <code>X-Atlas-Artifact-Source: reconstructed</code>.
+							</li>
+							<li>
+								<code>retired</code>: <code>downloadPath</code> is null.
+								An old URL can return HTTP 410. Do not retry it as a live export.
+							</li>
+						</ul>
+						<p>
+							A non-null <code>replacementPath</code> points to the same batch’s{' '}
+							<code>ledger-close-meta</code> replay, even if a download is also
+							listed. This is compressed XDR, not Parquet. Use the replay’s own
+							descriptor and checksum, not the projection’s.
+						</p>
+						<p>
+							Check <code>mediaType</code> and <code>schemaVersion</code>. The{' '}
 							<a href="/docs/api/headHistoryDataBatchArtifact">HEAD endpoint</a>{' '}
-							inspects headers without an artifact body.
+							inspects headers without triggering reconstruction. A successful
+							HEAD does not guarantee a subsequent GET. HTTP 503 means the file
+							is unavailable; retry later. The error may include a replay path.
 						</p>
 						<p>
 							When you{' '}

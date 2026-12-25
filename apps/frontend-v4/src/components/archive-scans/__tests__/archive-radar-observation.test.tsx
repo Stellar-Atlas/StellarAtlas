@@ -44,9 +44,17 @@ const loaded: ArchiveRadarResponse = {
 		findingCoverage: 'unknown'
 	}
 };
+const findings = {
+	remotePage: failures,
+	remotePageIndex: 0,
+	isLoading: false,
+	error: null
+};
 const render = (result = loaded, page = failures): string =>
 	renderToStaticMarkup(
-		createElement(ObservationResult, { root, result, failures: page })
+		createElement(ObservationResult, {
+			root, result, failures: { ...findings, remotePage: page }
+		})
 	);
 
 describe('Radar beside already-loaded archive evidence', () => {
@@ -58,7 +66,7 @@ describe('Radar beside already-loaded archive evidence', () => {
 		const html = renderToStaticMarkup(
 			createElement(ArchiveRadarObservationPanel, {
 				archiveUrl: root,
-				failures
+				failures: findings
 			})
 		);
 		expect(html).toContain('Check Radar observation');
@@ -90,7 +98,7 @@ describe('Radar beside already-loaded archive evidence', () => {
 		]) {
 			expect(radarArchiveReportUrl(archiveUrl)).toBeNull();
 			expect(renderToStaticMarkup(createElement(ArchiveRadarObservationPanel, {
-				archiveUrl, failures
+				archiveUrl, failures: findings
 			}))).not.toContain('View on Radar');
 		}
 		const href = radarArchiveReportUrl('https://example.com/A%2FB');
@@ -138,7 +146,26 @@ describe('Radar beside already-loaded archive evidence', () => {
 			})
 		).toContain('its rows are not compared');
 	});
-	it('labels shared and one-sided object reports without claiming an exhaustive comparison', () => {
+	it.each([true, false])('keeps Radar without stale rows during a filter change (loading: %s)', (isLoading) => {
+		const html = renderToStaticMarkup(createElement(ObservationResult, {
+			root,
+			result: loaded,
+			failures: {
+				...findings,
+				remotePage: null,
+				isLoading,
+				error: isLoading ? null : 'Do not display raw errors'
+			}
+		}));
+		expect(html).toContain(isLoading ? 'Loading Atlas findings' : 'Atlas findings unavailable');
+		expect(html).toContain('No Atlas page is available for comparison');
+		expect(html).toContain('Reported by Radar');
+		expect(html).toContain('2025-01-01T00:01:00Z');
+		expect(html).not.toContain('Atlas page snapshot');
+		expect(html).not.toContain('Reported by both sources');
+		expect(html).not.toContain('Do not display raw errors');
+	});
+	function matchingRow() {
 		const copies = {
 			count: null,
 			copies: [],
@@ -171,11 +198,15 @@ describe('Radar beside already-loaded archive evidence', () => {
 				httpStatus: 200
 			}
 		};
-		const row = {
+		return {
 			object,
 			networkVerifiedCopies: copies,
 			sameOrganizationVerifiedCopies: copies
 		};
+	}
+	it('labels shared and one-sided object reports without claiming an exhaustive comparison', () => {
+		const row = matchingRow();
+		const { object } = row;
 		const html = render(loaded, {
 			...failures,
 			failures: [
@@ -206,12 +237,34 @@ describe('Radar beside already-loaded archive evidence', () => {
 		});
 		expect(wrongRoot).not.toContain('Reported by both sources');
 	});
+	it('compares the selected page and refreshed first page against the same Radar scan', () => {
+		const second = '2026-02-01T00:03:00Z';
+		const display = (remotePageIndex: number, snapshotAt: string, error: string | null) =>
+			renderToStaticMarkup(createElement(ObservationResult, {
+				root,
+				result: loaded,
+				failures: {
+					...findings, remotePageIndex, error,
+					remotePage: { ...failures, snapshotAt, failures: [matchingRow()] }
+				}
+			}));
+		expect(render()).not.toContain('Reported by both sources');
+		const pageTwo = display(1, second, null);
+		expect(pageTwo).toContain('Atlas findings page 2');
+		expect(pageTwo).toContain('Atlas page snapshot: ' + second);
+		expect(pageTwo).toContain('Reported by both sources');
+		const refreshed = display(0, second, null);
+		expect(refreshed).toContain('Atlas findings page 1');
+		expect(refreshed).toContain('Reported by both sources');
+		expect(refreshed).toContain('2025-01-01T00:01:00Z');
+		expect(display(0, second, 'private detail')).toContain('Update failed');
+	});
 	it('rejects unsafe roots and unknown or contradictory public response fields', () => {
 		expect(
 			renderToStaticMarkup(
 				createElement(ArchiveRadarObservationPanel, {
 					archiveUrl: 'https://user:password@history.example',
-					failures
+					failures: findings
 				})
 			)
 		).toBe('');
