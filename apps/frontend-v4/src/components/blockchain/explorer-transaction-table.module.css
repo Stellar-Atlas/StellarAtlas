@@ -240,6 +240,12 @@
 	.ledgerJump label, .transactionMatch label { flex-basis: 100%; }
 }
 @media (max-width: 800px) {
+	.feedStatus.feedStatus {
+		padding: 7px 9px;
+		font-size: .8rem;
+		line-height: 1.4;
+	}
+	.pageResults { gap: 8px; }
 	.container {
 		overflow: visible;
 	}
@@ -304,9 +310,6 @@
 	}
 	.wideHash { display: none; }
 	.compactHash { display: inline; }
-	.resultFilters > span {
-		flex-basis: 100%;
-	}
 	.identifier {
 		white-space: normal;
 		overflow-wrap: anywhere;
@@ -340,6 +343,16 @@
 	margin-bottom: 8px;
 }
 .finder .historyControls { margin-top: 0.4rem; }
+@media (max-width: 720px) {
+	.finder.finder {
+		font-size: .875rem;
+		padding-inline: 10px;
+	}
+	.table caption {
+		font-size: .75rem;
+		padding: 6px 10px;
+	}
+}
 .finder summary:focus-visible,
 .table :is(a, summary, button):focus-visible {
 	outline: 2px solid var(--blue);

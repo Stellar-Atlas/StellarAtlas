@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import {
 	loadContractCatalogue,
@@ -10,10 +11,15 @@ import { ExplorerEntityNavigation } from '@components/blockchain/explorer-entity
 import {
 	VerifiedContractFilters,
 	VerifiedContractResults,
-	VerificationGuideLink
+	VerificationLinks
 } from '@components/blockchain/explorer-verified-contracts';
 import styles from '@components/blockchain/explorer-entity.module.css';
 import { PageHeading } from '@components/layout/page-heading';
+
+export const metadata: Metadata = {
+	title: 'Verified contracts · StellarAtlas',
+	description: 'Find recorded Stellar contract build attestations by C-address or GitHub repository.'
+};
 
 async function CatalogueResults({ query }: { readonly query: CatalogueQuery }): Promise<React.JSX.Element> {
 	return <VerifiedContractResults query={query} result={await loadContractCatalogue(query)} />;
@@ -26,11 +32,10 @@ export default async function VerifiedContractsPage({ searchParams }: {
 	return (
 		<main className="shell">
 			<PageHeading eyebrow="Explorer" title="Verified contracts"
-				description="Browse recorded build attestations for Stellar contracts."
-				aside={<VerificationGuideLink />} />
+				description="Find the GitHub source and signed build behind an observed Stellar contract."
+				aside={<VerificationLinks />} />
 			<div className={styles.workspace}>
 				<ExplorerEntityNavigation active="verified-contracts" />
-				<p><a href="/developer/verification">Open developer verification</a></p>
 				<VerifiedContractFilters query={query} />
 				{query && (
 					<Suspense key={verifiedContractsHref(query)} fallback={

@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { usePathname } from 'next/navigation';
 import { publishLatestLedger } from '../../api/latest-ledger-events';
 import {
 	subscribeToLiveNetworkStream,
@@ -17,8 +16,6 @@ const networkStripSubscription: LiveNetworkSubscriptionOptions = {
 };
 
 export function NetworkStrip(): React.JSX.Element {
-	const pathname = usePathname();
-	const compact = pathname === '/explorer' || pathname?.startsWith('/explorer/');
 	const [networkName, setNetworkName] = useState<string | null>(null);
 	const [networkTime, setNetworkTime] = useState<string | null>(null);
 	const [latestLedger, setLatestLedger] = useState<string | null>(null);
@@ -53,7 +50,7 @@ export function NetworkStrip(): React.JSX.Element {
 	const displayedLedger = latestLedger;
 
 	return (
-		<div className={'network-strip' + (compact ? ' ' + styles.compact : '') + (pathname === '/' ? ' ' + styles.topology : '')}>
+		<div className={`network-strip ${styles.compact}`}>
 			<div className="site-header-inner strip-inner">
 				<div className="experience-switcher" aria-label="Site experience">
 					<span>Modern update</span>
@@ -65,9 +62,10 @@ export function NetworkStrip(): React.JSX.Element {
 					Network snapshot:{' '}
 					{networkTime ? <LocalDateTime dateTime={networkTime} /> : 'Loading'}
 				</strong>
-				{pathname === '/' && <details className={styles.snapshotDisclosure}><summary>Snapshot</summary><p>
-					{networkTime ? <LocalDateTime dateTime={networkTime} /> : 'Loading network snapshot…'}
-				</p></details>}
+				<details className={styles.snapshotDisclosure}>
+					<summary>Network snapshot</summary>
+					<p>{networkTime ? <LocalDateTime dateTime={networkTime} /> : 'Loading network snapshot…'}</p>
+				</details>
 			</div>
 		</div>
 	);

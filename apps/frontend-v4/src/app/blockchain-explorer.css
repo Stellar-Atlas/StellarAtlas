@@ -437,6 +437,15 @@
 }
 
 @media (max-width: 720px) {
+	.blockchain-explorer-workspace,
+	.explorer-feed-panel {
+		gap: 8px;
+	}
+
+	.explorer-feed-panel {
+		padding: 12px 10px;
+	}
+
 	.explorer-filter-form,
 	.explorer-local-watermark,
 	.explorer-result-grid,

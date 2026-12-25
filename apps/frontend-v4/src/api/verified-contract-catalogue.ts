@@ -8,6 +8,8 @@ const cataloguePath = '/v1/contracts/catalogue';
 const defaultLimit = 25;
 const maxLimit = 50;
 export const catalogueQueryLimit = 140;
+const githubPrefix = 'https://github.com/';
+export const catalogueInputLimit = githubPrefix.length + catalogueQueryLimit + 1;
 const repoOwner = '[a-z0-9][a-z0-9-]{0,38}';
 const repositoryPrefix = new RegExp('^' + repoOwner + '(?:/[a-z0-9._-]{0,100})?$', 'i');
 const repositoryName = new RegExp('^' + repoOwner + '/[a-z0-9._-]{1,100}$', 'i');
@@ -27,7 +29,14 @@ export type ContractCatalogueItem = {
 	readonly instanceModifiedLedger: number | null;
 	readonly checkedAt: string;
 	readonly wasmSha256: string;
-	readonly source: { readonly repository: string; readonly commit: string; readonly url: string };
+	readonly source: {
+		readonly repository: string;
+		readonly commit: string;
+		readonly url: string;
+		readonly workflow: string | null;
+		readonly run: string | null;
+		readonly attestation: string | null;
+	};
 };
 export type ContractCatalogue = {
 	readonly networkPassphrase: string;
@@ -40,10 +49,15 @@ export type CatalogueResult =
 
 export function parseCatalogueQuery(params: CatalogueSearchParams): CatalogueQuery | null {
 	const { q = '', limit = String(defaultLimit), cursor } = params;
-	if (typeof q !== 'string' || q.length > catalogueQueryLimit ||
+	if (typeof q !== 'string' || q.length > catalogueInputLimit || /[^\x20-\x7e]/.test(q) ||
 		typeof limit !== 'string' || !/^[1-9][0-9]?$/.test(limit) || Number(limit) > maxLimit ||
 		(cursor !== undefined && (typeof cursor !== 'string' || !cursorPattern.test(cursor)))) return null;
-	const term = q.trim();
+	let term = q.trim();
+	if (term.toLowerCase().startsWith(githubPrefix)) {
+		term = term.slice(githubPrefix.length).replace(/\/$/, '');
+		if (!repositoryName.test(term) || /\/\.{1,2}$/.test(term)) return null;
+	}
+	if (term.length > catalogueQueryLimit) return null;
 	const exact = isContractAccount(term.toUpperCase());
 	if (term && !exact && !repositoryPrefix.test(term)) return null;
 	return { q: exact ? term.toUpperCase() : term.toLowerCase(), limit: Number(limit), cursor: cursor ?? null };
@@ -78,6 +92,13 @@ function isLedger(value: unknown): value is number {
 	return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 0xffffffff;
 }
 
+// Only link evidence from the exact repository and revision or Wasm digest
+// recorded by the verifier. Do not resolve arbitrary paths, URLs or redirects.
+function evidenceLink(value: unknown, prefix: string, suffix: RegExp): string | null {
+	return typeof value === 'string' && value.length <= 4096 &&
+		value.startsWith(prefix) && suffix.test(value.slice(prefix.length)) ? value : null;
+}
+
 function parseCatalogueItem(value: unknown): ContractCatalogueItem | null {
 	const row = record(value);
 	if (!row) return null;
@@ -97,9 +118,15 @@ function parseCatalogueItem(value: unknown): ContractCatalogueItem | null {
 	if (typeof repository !== 'string' || !repositoryName.test(repository) || /\/\.{1,2}$/.test(repository) ||
 		typeof commit !== 'string' || !gitCommit.test(commit)) return null;
 	// The verified record binds this exact repository and commit, not an arbitrary URL.
-	const url = 'https://github.com/' + repository + '/tree/' + commit;
+	const repo = githubPrefix + repository;
+	const url = repo + '/tree/' + commit;
 	if (typeof sourceUrl !== 'string' || sourceUrl.toLowerCase() !== url.toLowerCase()) return null;
-	return { contractId, observedLedger, instanceModifiedLedger, checkedAt, wasmSha256, source: { repository, commit, url } };
+	const workflow = evidenceLink(source.workflowUrl, repo + '/blob/' + commit + '/.github/workflows/', /^[a-zA-Z0-9_.-]+\.ya?ml$/);
+	const run = evidenceLink(source.runUrl, repo + '/actions/runs/', /^\d+(?:\/attempts\/\d+)?$/);
+	const digestUrl = 'https://api.github.com/repos/' + repository + '/attestations/sha256:' + wasmSha256;
+	const attestation = source.attestationUrl === digestUrl ? digestUrl : null;
+	return { contractId, observedLedger, instanceModifiedLedger, checkedAt, wasmSha256,
+		source: { repository, commit, url, workflow, run, attestation } };
 }
 
 export function parseContractCatalogue(value: unknown, query: CatalogueQuery): ContractCatalogue | null {

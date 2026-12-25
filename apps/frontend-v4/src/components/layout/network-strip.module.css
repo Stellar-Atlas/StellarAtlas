@@ -1,23 +1,46 @@
-@media (max-width: 768px) {
+.snapshotDisclosure { display: none; }
+
+@media (max-width: 840px) {
 	.compact :global(.strip-inner) {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
-		gap: .35rem .75rem;
+		gap: 0 8px;
 		min-block-size: 0;
-		padding-block: .5rem;
+		padding-block: 4px;
+		font-size: .78rem;
+		overflow-wrap: anywhere;
 	}
-	.compact :global(.experience-switcher) { grid-column: 1 / -1; margin: 0; justify-self: start; }
-	.compact :global(.strip-inner) > strong { grid-column: 1 / -1; font-size: .74rem; font-weight: 400; overflow-wrap: anywhere; }
-}
-
-.snapshotDisclosure { display: none; }
-@media (max-width: 760px) {
-	.topology :global(.strip-inner) { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 3px 10px; min-block-size: 0; padding-block: 5px; font-size: .7rem; }
-	.topology :global(.experience-switcher) { order: 2; margin: 0; border: 0; background: transparent; padding: 0; font-size: .7rem; }
-	.topology :global(.experience-switcher) span, .topology :global(.strip-inner) > strong { display: none; }
-	.topology :global(.experience-switcher) a { padding: 4px 0; }
-	.topology .snapshotDisclosure { display: block; position: relative; order: 3; margin-inline-start: auto; }
-	.snapshotDisclosure summary { cursor: pointer; padding: 5px 0; }
-	.snapshotDisclosure p { position: absolute; inset-block-start: 100%; inset-inline-end: 0; inline-size: 220px; margin: 0; padding: 10px; background: var(--shell-background); border: 1px solid var(--border); border-radius: 6px; z-index: 250; }
+	.compact :global(.experience-switcher) {
+		grid-row: 2;
+		padding: 0;
+		background: transparent;
+		border: 0;
+	}
+	.compact :global(.experience-switcher) span,
+	.compact :global(.strip-inner) > strong { display: none; }
+	.compact :global(.experience-switcher) a,
+	.snapshotDisclosure summary {
+		color: var(--blue);
+		cursor: pointer;
+		padding: 7px 0;
+	}
+	.compact :global(.strip-inner) > span:last-of-type { justify-self: end; }
+	.snapshotDisclosure {
+		display: block;
+		position: relative;
+		justify-self: end;
+	}
+	.snapshotDisclosure p {
+		position: absolute;
+		inset-block-start: 100%;
+		inset-inline-end: 0;
+		inline-size: min(240px, 85vw);
+		margin: 0;
+		padding: 10px;
+		background: var(--shell-background);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		z-index: 220;
+	}
 }
