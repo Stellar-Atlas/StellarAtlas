@@ -26,19 +26,23 @@ func prefixLength(body []byte, id BatchIdentity, expected map[uint32]uint64) (ui
 		if len(parts) != 6 {
 			return 0, fmt.Errorf("invalid prefix metadata")
 		}
-		var cols [6]uint64
-		for i, s := range parts {
+		seq, err := strconv.ParseUint(parts[0], 10, 32)
+		if err != nil {
+			return 0, fmt.Errorf("invalid prefix ledger")
+		}
+		var cols [5]uint64
+		for i, s := range parts[1:] {
 			v, err := strconv.ParseUint(s, 10, 64)
 			if err != nil {
 				return 0, fmt.Errorf("invalid prefix number")
 			}
 			cols[i] = v
 		}
-		seq, n, distinct, first, last, bad := cols[0], cols[1], cols[2], cols[3], cols[4], cols[5]
+		n, distinct, first, last, bad := cols[0], cols[1], cols[2], cols[3], cols[4]
 		if seq < uint64(cursor) || seq > uint64(id.EndLedger) || bad != 0 || n == 0 || n != distinct || first != next || n > ^uint64(0)-next || last != next+n-1 {
 			return 0, fmt.Errorf("foreign source, duplicate or discontinuous row numbers")
 		}
-		for cursor < uint32(seq) {
+		for uint64(cursor) < seq {
 			if expected[cursor] != 0 {
 				return 0, fmt.Errorf("interior gap at ledger %d", cursor)
 			}
