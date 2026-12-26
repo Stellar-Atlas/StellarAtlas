@@ -21,6 +21,7 @@ type currentWorkerIO struct {
 	recent          func(context.Context) ([]catalog.Batch, error)
 	outage          func(context.Context, uint32) ([]catalog.Batch, error)
 	agedOut         func(context.Context) (uint32, []catalog.Batch, error)
+	agedReserved    func(catalog.Batch, uint32)
 	history         func(context.Context) ([]catalog.Batch, error)
 	states          func(context.Context, []string) (clickhouse.BatchAdmissionSnapshot, error)
 	allStates       func(context.Context) (clickhouse.BatchAdmissionSnapshot, error)
@@ -100,6 +101,12 @@ func RunCurrentWorkers(ctx context.Context, config Config, currentGuard *Pressur
 		},
 		agedOut: func(ctx context.Context) (uint32, []catalog.Batch, error) {
 			return catalog.LoadAgedOut(ctx, config.DatabaseURL, config.NetworkPassphrase, currentWindowLedgers, agedOutMaximumLedgerLag)
+		},
+		agedReserved: func(batch catalog.Batch, tip uint32) {
+			if log := config.PressureGuard.Log; log != nil {
+				log("aged-out-catchup-reserved", fmt.Sprintf("batchId=%s startLedger=%d endLedger=%d tip=%d",
+					batch.ID, batch.StartLedger, batch.EndLedger, tip))
+			}
 		},
 		history: func(ctx context.Context) ([]catalog.Batch, error) {
 			return catalog.Load(ctx, config.DatabaseURL, config.NetworkPassphrase)
