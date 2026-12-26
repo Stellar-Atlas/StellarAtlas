@@ -25,6 +25,10 @@ type Request struct {
 	Publisher                 *publication.WarehousePublisher
 	CurrentWriteBudgetBytes   uint64
 	CheckCurrentWriteCapacity func(context.Context) error
+	// Only the explicitly pinned history-repair path sets this gate.
+	RepairGate   func(context.Context) error
+	CheckOnly    bool
+	ResumePrefix bool
 }
 
 type Receipt struct {
@@ -46,6 +50,10 @@ func File(
 ) (receipt Receipt, finalErr error) {
 	if client == nil {
 		return receipt, fmt.Errorf("ClickHouse client is required")
+	}
+	if ((request.CheckOnly || request.ResumePrefix) && request.RepairGate == nil) ||
+		(request.RepairGate != nil && request.WriterLimits.RecoveryNamespace == "") {
+		return receipt, fmt.Errorf("repair requires a gate and recovery namespace")
 	}
 	batchStarted := time.Now()
 	stageStarted := batchStarted
@@ -87,9 +95,16 @@ func File(
 		}
 	}
 	if request.WriterLimits.RecoveryNamespace != "" {
+		if batch.Start != request.ExpectedStart || batch.End != request.MaximumEnd {
+			return receipt, fmt.Errorf("recovery source is not the exact catalog range")
+		}
 		// A recovery is deliberately not an automatic retry: partial/completed
 		// recovery data requires operator review, never a blind second replay.
-		if err := client.VerifyBatchRows(ctx, identity, nil); err != nil {
+		if request.ResumePrefix {
+			if err := client.VerifyRepairIndexesEmpty(ctx, identity); err != nil {
+				return receipt, err
+			}
+		} else if err := client.VerifyBatchRows(ctx, identity, nil); err != nil {
 			return receipt, fmt.Errorf("recovery requires an empty batch: %w", err)
 		}
 	}
@@ -101,6 +116,19 @@ func File(
 	if err != nil {
 		return receipt, err
 	}
+	if request.RepairGate != nil {
+		// Catch a still-failing transform before any rows can be submitted.
+		check, err := previewRepair(ctx, batch, request, writer)
+		if err != nil {
+			return receipt, err
+		}
+		if err := request.RepairGate(ctx); err != nil {
+			return receipt, err
+		}
+		if request.CheckOnly {
+			return check, nil
+		}
+	}
 	status := clickhouse.BatchStatus{
 		BatchID:      request.BatchID,
 		SourceSHA256: request.SourceSHA256,
@@ -109,6 +137,10 @@ func File(
 		LedgerCount:  uint32(batch.LedgerCount),
 		Status:       "started",
 		UpdatedAt:    time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if request.RepairGate != nil {
+		// Persist the fence even if the process exits between started and failed.
+		status.Error = clickhouse.HistoryRepairMarker
 	}
 	if err := client.RecordBatch(ctx, status); err != nil {
 		return receipt, err
@@ -122,7 +154,11 @@ func File(
 		failureContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		status.Status = "failed"
-		status.Error = truncate(finalErr.Error(), 4096)
+		if request.RepairGate != nil {
+			status.Error = truncate(clickhouse.HistoryRepairMarker+finalErr.Error(), 4096)
+		} else {
+			status.Error = truncate(finalErr.Error(), 4096)
+		}
 		status.RowCount = writer.TotalRows()
 		status.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		_ = client.RecordBatch(failureContext, status)

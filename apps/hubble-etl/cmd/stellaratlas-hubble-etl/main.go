@@ -314,9 +314,13 @@ func runBackfill(ctx context.Context, cfg config) error {
 		defer stopDrain()
 		workerConfig := backfillConfig(cfg)
 		workerConfig.Drain = drainCtx.Done()
+		workerConfig.HistoryRepair = os.Getenv("HUBBLE_ETL_HISTORY_REPAIR")
 		summary, err := backfill.RunCurrentWorkers(ctx, workerConfig, cfg.currentGuard)
 		_ = json.NewEncoder(os.Stdout).Encode(summary)
 		return err
+	}
+	if os.Getenv("HUBBLE_ETL_HISTORY_REPAIR") != "" {
+		return fmt.Errorf("historical repair requires the existing reserved-current publisher")
 	}
 	for {
 		summary, err := backfill.Cycle(ctx, backfillConfig(cfg))

@@ -34,6 +34,7 @@ type currentWorkerIO struct {
 	historyCapacity func(context.Context) error
 	wait            func(context.Context) error
 	notice          func(bool, string, error)
+	repair          func(ctx, admissionCtx context.Context, claims *currentClaims) error
 }
 
 // RunCurrentWorkers reserves exactly one configured slot for current data. The
@@ -159,6 +160,9 @@ func RunCurrentWorkers(ctx context.Context, config Config, currentGuard *Pressur
 			return waitBatchAdmission(ctx, baselineConfig)
 		}
 	}
+	if config.HistoryRepair != "" {
+		io.repair = historyRepairPass(config)
+	}
 	return runCurrentWorkers(ctx, config, io)
 }
 
@@ -236,8 +240,9 @@ func runCurrentWorkers(ctx context.Context, config Config, io currentWorkerIO) (
 			}
 		}
 		workers.Add(1)
-		go func(current, baseline bool, selector *laneSelection) {
+		go func(current, baseline, repair bool, selector *laneSelection) {
 			defer workers.Done()
+			var nextRepair time.Time
 			hold := config.HistoryAdmissionHold
 			if current {
 				hold = nil
@@ -257,6 +262,20 @@ func runCurrentWorkers(ctx context.Context, config Config, io currentWorkerIO) (
 					return
 				}
 				if hold.blocked() {
+					continue
+				}
+				// Exactly one existing history slot. No separate goroutine, no
+				// tight retry loop, and no effect on current worker admission.
+				if repair && !time.Now().Before(nextRepair) {
+					repair = config.HistoryRepair == "auto"
+					err := io.repair(ctx, admissionCtx, claims)
+					if config.ReadinessGuard != nil {
+						config.ReadinessGuard.Invalidate(err)
+					}
+					nextRepair = time.Now().Add(5 * time.Minute)
+					if err != nil && io.notice != nil {
+						io.notice(false, "history-repair-refused", err)
+					}
 					continue
 				}
 				// No source is selected before a pressure wait. Bound all metadata
@@ -363,7 +382,7 @@ func runCurrentWorkers(ctx context.Context, config Config, io currentWorkerIO) (
 				}
 				results <- result{batch: batch, receipt: receipt, err: importErr}
 			}
-		}(current, baseline, selector)
+		}(current, baseline, index == 1 && io.repair != nil, selector)
 	}
 	go func() { workers.Wait(); close(results) }()
 	var summary Summary

@@ -34,6 +34,7 @@ type Config struct {
 	BaselineHistoryPressureGuard *PressureGuard
 	HistoryAdmissionHold         *HistoryAdmissionHold
 	HistoryStoragePolicy         *clickhouse.HistoricalStoragePolicy
+	HistoryRepair                string
 	CurrentWriteBudgetBytes      uint64
 	CurrentWriteMinimumLedger    uint32
 	CurrentOutage                *catalog.CurrentOutage
@@ -52,6 +53,7 @@ type Failure struct {
 type Summary struct {
 	CatalogBatches           int       `json:"catalogBatches"`
 	CompletedBatches         int       `json:"completedBatches"`
+	IncompleteBatches        int       `json:"incompleteBatches"`
 	FailedBatches            int       `json:"failedBatches"`
 	IngestedBatches          int       `json:"ingestedBatches"`
 	IngestedLedgers          uint64    `json:"ingestedLedgers"`
@@ -93,26 +95,20 @@ func Cycle(ctx context.Context, config Config) (Summary, error) {
 			return summary, err
 		}
 		summary.CatalogBatches = len(batches)
-		var completed, incomplete map[string]string
-		if config.RecentBatches > 0 {
-			// Frequent head refresh never blindly replays partial or failed writes.
-			state, stateErr := config.Client.BatchAdmissionState(ctx)
-			err = stateErr
-			completed = state.Completed
-			incomplete = state.Incomplete
-		} else {
-			completed, err = config.Client.CompletedBatches(ctx)
-		}
+		// One-shot mode must respect the same ambiguous-write fence as the
+		// continuous workers. A failed receipt does not imply an empty range.
+		state, err := config.Client.BatchAdmissionState(ctx)
 		if err != nil {
 			return summary, fmt.Errorf("read warehouse completion state: %w", err)
 		}
+		summary.IncompleteBatches = state.NeedsReview
 		// Do not select from metadata loaded before a newly raised hold. A later
 		// admission reloads it after the hold, including in one-shot mode.
 		if config.HistoryAdmissionHold.blocked() {
 			continue
 		}
 		selected, completedCount, err := selectPendingBatches(
-			batches, completed, config.PriorityBatchID, config.MaximumBatches, config.MinimumStartLedger, config.RecentBatches, incomplete,
+			batches, state.Completed, config.PriorityBatchID, config.MaximumBatches, config.MinimumStartLedger, config.RecentBatches, state.Incomplete,
 		)
 		if err != nil {
 			return summary, err

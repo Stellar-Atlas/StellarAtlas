@@ -179,6 +179,9 @@ func (s *laneSelection) next(ctx context.Context, io currentWorkerIO) (catalog.B
 		if err != nil {
 			return catalog.Batch{}, false, err
 		}
+		if state.NeedsReview != 0 && io.notice != nil {
+			io.notice(false, "history-incomplete", fmt.Errorf("%d failed or abandoned batches excluded from normal admission; inspect _ingestion_batches FINAL before repair", state.NeedsReview))
+		}
 		pending, _, err := selectPendingBatches(batches, state.Completed, "", 0, s.minimum, 0, state.Incomplete)
 		if err != nil {
 			return catalog.Batch{}, false, err

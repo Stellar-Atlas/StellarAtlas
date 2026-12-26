@@ -112,6 +112,76 @@ when this mode is not configured. Do not qualify a smaller storage runway
 from serialized payload length alone: check actual part and reservation
 growth with the installed ClickHouse configuration before enabling it.
 
+## Repair failed or abandoned history attempts
+
+Normal selection excludes both `started` and `failed` attempts, even in a
+one-shot cycle. The continuous publisher logs `history-incomplete` when it
+reloads a historical snapshot with failed attempts or starts at least 24 hours
+old. This count excludes healthy starts and is not an empty-batch count. Inspect
+the receipt table first (UTC; read-only):
+
+```sql
+SELECT batch_id, start_ledger, end_ledger, status,
+       toUnixTimestamp64Micro(updated_at) AS updated_us, source_sha256
+FROM stellar_hubble_v2._ingestion_batches FINAL
+WHERE status='failed' OR (status='started' AND updated_at <= now64(6,'UTC') - INTERVAL 24 HOUR)
+ORDER BY start_ledger LIMIT 100
+```
+
+To enable automatic repair, set `HUBBLE_ETL_HISTORY_REPAIR=auto` on the existing
+reserved-current publisher at its next controlled start. Unset means report
+only. One existing historical worker checks at most one attempt every five
+minutes, advancing through 256-row pages in ledger order. A failed attempt
+needs no extra age delay. A started attempt must be at least 24 hours old.
+Every automatic attempt runs the full preflight below. The worker remembers
+proven nonempty UUIDs for this process; transient preflight refusals become
+eligible on the next pass. Once a repair starts, a marker
+in the receipt error field excludes interrupted or failed writes from future
+automatic selection across restarts. Completion clears that marker. Watch
+`history-repair-apply-passed` and `history-repair-refused`. A refusal leaves
+ordinary history and the reserved tip slot running. Do not enable this during
+ad hoc restores or other non-cooperating warehouse writes.
+
+For a manual investigation, confirm the cause of the failure, the source
+and that no external repair, detached/conflicting data or pending insert is
+involved. Do not run a second writer. For one reviewed attempt, set the
+following **on the existing reserved-current publisher** for its next
+controlled start, substituting the exact lowercase values:
+
+```text
+HUBBLE_ETL_HISTORY_REPAIR=check:<batch_id>:<status>:<updated_us>:<source_sha256>
+```
+
+The explicit check runs once per process under the normal hold,
+pressure and paired storage guards. This requires mainnet, the v2 warehouse,
+and a batch outside the current 4,096-ledger window and any configured
+outage range. The limit for one check or repair is 15 minutes.
+The check uses a PostgreSQL advisory lock, an exclusive in-process claim,
+the catalogue and a fresh ClickHouse receipt. It rejects overlapping ranges,
+any physical survivors or enabled index staging/markers, and projects the
+exact source without submitting a repair INSERT. Normal publishing continues.
+Review `history-repair-check-passed` or `history-repair-refused`.
+
+For a partially written batch, use `prefix-check` instead of `check` on
+the same pinned attempt. This is a read-only comparison with a full replay
+of the immutable source. It checks the batch and source identifiers, distinct
+consecutive row numbers and the count **for each ledger in each table**.
+It does not compare every payload field. Only consider `prefix-apply` for
+an unchanged projection with no other writer, after a successful review.
+This preserves complete leading ledgers in each table and queues only the
+missing suffix. A broken sequence, foreign source, partially written ledger,
+changed counts or existing index staging stops the repair. Automatic mode
+does not attempt this path.
+
+Only after a successful check and explicit approval, replace `check` with
+`apply` for the same attempt. The worker repeats preflight and checks the
+receipt again before writing. Recovery uses separate deduplication tokens
+and verifies actual row counts, ordinals and source hashes across all
+datasets before completion. Inspect `history-repair-apply-passed`, the final
+receipt and any holder-index warnings, then remove the setting. A changed
+attempt cannot reuse the approval. A timeout, nonempty range, or partial
+write requires investigation, never a blind retry or manual status change.
+
 ## Optional one-time retained batch priority
 
 Set `HUBBLE_ETL_PRIORITY_BATCH_ID` in the existing host file

@@ -477,13 +477,14 @@ func (c *Client) CompletedBatches(ctx context.Context) (map[string]string, error
 }
 
 type BatchAdmissionSnapshot struct {
-	Completed  map[string]string
-	Incomplete map[string]string
+	Completed   map[string]string
+	Incomplete  map[string]string
+	NeedsReview int
 }
 
 func (c *Client) BatchAdmissionState(ctx context.Context) (BatchAdmissionSnapshot, error) {
 	state := BatchAdmissionSnapshot{Completed: make(map[string]string), Incomplete: make(map[string]string)}
-	query := "SELECT batch_id, source_sha256, status FROM " + quoted(c.database) +
+	query := "SELECT batch_id, source_sha256, status, toUInt8(status='started' AND updated_at <= now64(6,'UTC') - INTERVAL 24 HOUR) AS abandoned FROM " + quoted(c.database) +
 		"._ingestion_batches FINAL FORMAT JSONEachRow"
 	body, err := c.execute(ctx, query, nil, nil)
 	if err != nil {

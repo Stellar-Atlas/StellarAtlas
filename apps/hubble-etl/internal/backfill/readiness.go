@@ -30,6 +30,13 @@ type WarehouseReadinessGuard struct {
 }
 
 func (g *WarehouseReadinessGuard) Wait(ctx context.Context) error {
+	return g.wait(ctx, false)
+}
+
+// A repair preview may outlive table availability even when the minute-long
+// cache is still fresh. Require one new probe, sharing normal backoff and
+// single-flight exclusion without clearing another worker's failure state.
+func (g *WarehouseReadinessGuard) wait(ctx context.Context, fresh bool) error {
 	if g.Probe == nil {
 		return fmt.Errorf("warehouse readiness probe is required")
 	}
@@ -47,7 +54,7 @@ func (g *WarehouseReadinessGuard) Wait(ctx context.Context) error {
 				continue
 			}
 		}
-		if g.failure == nil && time.Now().Before(g.freshUntil) {
+		if !fresh && g.failure == nil && time.Now().Before(g.freshUntil) {
 			g.mu.Unlock()
 			return nil
 		}
@@ -59,6 +66,7 @@ func (g *WarehouseReadinessGuard) Wait(ctx context.Context) error {
 			continue
 		}
 		g.running = make(chan struct{})
+		fresh = false
 		revision := g.revision
 		g.mu.Unlock()
 
