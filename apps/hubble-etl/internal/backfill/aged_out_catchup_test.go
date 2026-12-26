@@ -39,7 +39,14 @@ func TestAgedOutCatchupBandPreservesFairnessAndRestartAdmission(t *testing.T) {
 	var pages []int
 	var probes int
 	ordinary := batchAt(oldest - 1024)
+	var reserved []string
 	io := currentWorkerIO{
+		agedReserved: func(batch catalog.Batch, latest uint32) {
+			if latest != tip {
+				t.Fatal("wrong source tip for automatic catch-up")
+			}
+			reserved = append(reserved, batch.ID)
+		},
 		recent: func(context.Context) ([]catalog.Batch, error) { return []catalog.Batch{live}, nil },
 		agedOut: func(context.Context) (uint32, []catalog.Batch, error) {
 			probes++
@@ -77,6 +84,9 @@ func TestAgedOutCatchupBandPreservesFairnessAndRestartAdmission(t *testing.T) {
 		t.Fatalf("duplicate claim: %v, %v", ok, err)
 	}
 	requireNext(&history, ordinary)
+	if len(reserved) != 1 || reserved[0] != target.ID {
+		t.Fatalf("unexpected automatic reservations: %v", reserved)
+	}
 	if probes != 1 {
 		t.Fatal("ordinary history lost its turn during catch-up cadence")
 	}

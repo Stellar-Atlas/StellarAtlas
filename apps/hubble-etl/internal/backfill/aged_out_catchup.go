@@ -61,6 +61,11 @@ func (s *laneSelection) nextAgedOut(ctx context.Context, io currentWorkerIO, now
 				return catalog.Batch{}, false, agedOutProbeError(ctx, io, err)
 			}
 			ok, err := s.claims.reserve(batch, false)
+			if ok && err == nil && io.agedReserved != nil {
+				// This identifies the selector, not a successful write. Match
+				// the batch ID to the ordinary completion event and receipt.
+				io.agedReserved(batch, latest)
+			}
 			if ok || err != nil {
 				return batch, ok, err
 			}
