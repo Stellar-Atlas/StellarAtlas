@@ -155,6 +155,7 @@ curl --fail-with-body --connect-timeout 5 --max-time 30 --get 'https://api.stell
 			'contract-verification',
 			'assets-and-issuers',
 			'live-updates',
+			'market-data',
 			'graphql-guide',
 			'services',
 			'sdk-plan'
