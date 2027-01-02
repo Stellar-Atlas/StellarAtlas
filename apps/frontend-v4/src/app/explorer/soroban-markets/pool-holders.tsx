@@ -114,6 +114,7 @@ function ShareBalances({ pool }: { pool: Pool }) {
 				className={styles.lookup}
 				onSubmit={(e) => {
 					e.preventDefault();
+					if (!isClassicAccount(id) && !isContractAccount(id)) return;
 					setLive(undefined);
 					select({ owner: id, pool, token: data?.token });
 				}}
@@ -180,7 +181,7 @@ function ShareBalances({ pool }: { pool: Pool }) {
 									href={
 										'/explorer/' +
 										(r.owner.startsWith('G') ? 'accounts/' : 'contracts/') +
-										r.owner
+										encodeURIComponent(r.owner)
 									}
 								>
 									{short(r.owner)}
