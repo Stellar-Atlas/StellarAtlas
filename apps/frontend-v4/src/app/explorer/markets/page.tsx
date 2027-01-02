@@ -22,6 +22,7 @@ export default function MarketsPage(props: {
 		<main className="shell">
 			<PageHeading
 				title="Historical markets"
+				aside={<a href="/explorer/soroban-markets">Live Soroban markets →</a>}
 				eyebrow="Explorer"
 				description="Investigate an asset pair across recorded trades and native pools."
 			/>
