@@ -1,8 +1,64 @@
-.route { min-width: 0; }
+.route {
+	min-width: 0;
+	font-variant-numeric: tabular-nums;
+}
+
+.route :global(.explorer-panel) {
+	border-radius: 14px;
+	padding: clamp(14px, 1.5vw, 22px);
+}
+
+.route :global(.explorer-panel .panel-heading h2) {
+	font-size: 1.125rem;
+}
+
+.route :global(.explorer-table) {
+	border-radius: 10px;
+	background: var(--surface-subtle);
+}
+
+.route :global(.explorer-table-row),
+.route :global(.explorer-transaction-row) {
+	padding-block: 13px;
+	font-size: 0.9375rem;
+	line-height: 1.45;
+}
+
+.route :global(.explorer-table-row:focus-within),
+.route :global(.explorer-table-row:hover) {
+	background: var(--surface-hover);
+}
+
+.route :global(.explorer-transaction-row:focus-visible) {
+	outline-offset: -3px;
+}
+
+.route :global(.explorer-browse-nav button) {
+	border-radius: 9px;
+	font-weight: 650;
+	min-block-size: 42px;
+}
+
+.route :global(.explorer-browse-nav button:not([aria-pressed='true']):hover) {
+	border-color: var(--blue);
+	color: var(--blue);
+	background: var(--surface-hover);
+}
+
 @media (max-width: 768px) {
-	.route :global(.shell) { inline-size: calc(100% - 24px); max-inline-size: calc(100% - 24px); }
+	.route :global(.shell) {
+		inline-size: calc(100% - 24px);
+		max-inline-size: calc(100% - 24px);
+	}
+
 	.route :global(main.shell) { padding-block: 14px 36px; }
 	.route :global(.page-heading) { margin-block-end: 12px; gap: 8px; }
-	.route :global(.page-heading h1) { font-size: 1.125rem; line-height: 1.3; }
-	.route :global(.page-heading .eyebrow), .route :global(.page-heading .lede) { display: none; }
+	.route :global(.page-heading h1) { font-size: 1.35rem; line-height: 1.25; }
+	.route :global(.page-heading .eyebrow),
+	.route :global(.page-heading .lede) { display: none; }
+	.route :global(.explorer-browse-nav button) {
+		min-block-size: 44px;
+		flex: 1 1 auto;
+		padding-inline: 12px;
+	}
 }

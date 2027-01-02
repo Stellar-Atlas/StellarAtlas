@@ -1,26 +1,40 @@
 import { useState } from 'react';
 import { amount, symbol, short, poolName, funded, venues } from './labels';
 import { PoolActivity } from './pool-activity';
+import { ProtocolIcon } from './protocols';
 import { snapshotLedger } from './snapshots';
 import { type Mark as Estimate, units, usd } from './prices';
-import type { Pool } from './use-reserves';
+import type { MarketPool, MarketToken } from './market-metadata';
 import styles from './markets.module.css';
-
-type Token = Pool['tokens'][number];
 
 function ContractLink({ id }: { readonly id: string }): React.JSX.Element {
 	return <a href={'/explorer/contracts/' + id}>{id}</a>;
 }
 
-function Mark({ token }: { readonly token: Token }): React.JSX.Element {
+function Mark({ token }: { readonly token: MarketToken }): React.JSX.Element {
 	const code = symbol(token);
-	const tone = (token.id.charCodeAt(4) * 37 + token.id.charCodeAt(5)) % 360;
+	const [broken, fail] = useState<string | null>(null);
+	const tone =
+		215 + ((token.id.charCodeAt(4) * 37 + token.id.charCodeAt(5)) % 65);
 	return (
 		<span
 			className={styles.mark}
-			style={{ background: 'hsl(' + tone + ' 52% 78%)' }}
+			title={token.name ?? code}
+			style={{ background: 'hsl(' + tone + ' 78% 88%)' }}
 		>
-			{token.asset ? code.slice(0, 1) : 'C'}
+			{token.logo && token.logo !== broken ? (
+				<img
+					src={token.logo}
+					alt=""
+					loading="lazy"
+					width="30"
+					height="30"
+					referrerPolicy="no-referrer"
+					onError={() => fail(token.logo ?? null)}
+				/>
+			) : (
+				code.slice(0, 1).toUpperCase()
+			)}
 		</span>
 	);
 }
@@ -32,7 +46,7 @@ export function PoolRow({
 	value,
 	sequence
 }: {
-	readonly pool: Pool;
+	readonly pool: MarketPool;
 	readonly prices: Map<string, Estimate>;
 	readonly value: number | null;
 	readonly sequence: number;
@@ -60,7 +74,7 @@ export function PoolRow({
 							<Mark key={token.id} token={token} />
 						))}
 					</span>
-					<span>
+					<span className={styles.pair}>
 						<strong>{label}</strong>
 						<small>
 							{short(pool.id)}
@@ -72,12 +86,19 @@ export function PoolRow({
 					</span>
 				</span>
 				<span className={styles.protocol}>
-					{venues[pool.venue]}{' '}
+					<span className={styles.venue}>
+						<ProtocolIcon venue={pool.venue} />
+						{venues[pool.venue]}
+					</span>
 					<small>
 						{pool.kind}
 						{pool.weights && ' ' + pool.weights.join('/')}
 					</small>
-					{ledger && <small>Snapshot · {ledger.toLocaleString('en-US')}</small>}
+					{ledger && (
+						<small className={styles.snapshot}>
+							Snapshot · {ledger.toLocaleString('en-US')}
+						</small>
+					)}
 				</span>
 				<span className={styles.fee}>
 					{fee ? (
@@ -157,6 +178,9 @@ export function PoolRow({
 								{symbol(token)} ·{' '}
 								{token.asset === 'native' ? 'Native token' : 'Token contract'}
 							</h3>
+							{token.name && token.name !== symbol(token) && (
+								<p className={styles.tokenName}>{token.name}</p>
+							)}
 							<ContractLink id={token.id} />
 							{issuer && (
 								<>
