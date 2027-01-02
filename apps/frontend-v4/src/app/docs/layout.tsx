@@ -7,6 +7,7 @@ import {
 	getDocsOperations
 } from '../../components/docs/docs-catalog';
 import { collectDocsSearchItems } from '../../components/docs/docs-search-model';
+import { marketDataSearch } from '../../components/docs/developer-guide-market-data';
 import { DeveloperDocsProvider } from '../../components/docs/developer-docs-provider';
 import { AtlasAnalytics } from '../../components/atlas-analytics';
 
@@ -18,7 +19,10 @@ export default async function DeveloperLayout({
 	const tree = await getDocsTree();
 	return (
 		<DeveloperDocsProvider
-			searchItems={collectDocsSearchItems(tree, await getDocsOperations())}
+			searchItems={collectDocsSearchItems(tree, [
+				...(await getDocsOperations()),
+				...marketDataSearch
+			])}
 		>
 			<DocsLayout
 				tree={tree}

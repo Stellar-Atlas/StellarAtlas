@@ -6,6 +6,7 @@ import { developerGuideReferencePages } from './developer-guide-reference-conten
 import { contractEventsGuide } from './developer-guide-contract-events';
 import { assetsAndIssuersGuide } from './developer-guide-assets-and-issuers';
 import { liveUpdatesGuide } from './developer-guide-live-updates';
+import { marketDataGuide } from './developer-guide-market-data';
 import { sdkPlanGuide } from './developer-guide-sdk-plan';
 import { contractVerificationGuide } from './developer-guide-contract-verification';
 import { saveRestPage } from './save-rest-page-example';
@@ -336,6 +337,7 @@ curl --fail-with-body --connect-timeout 5 --max-time 30 --get '${operationUrl}' 
 	contractVerificationGuide,
 	assetsAndIssuersGuide,
 	liveUpdatesGuide,
+	marketDataGuide,
 	...developerGuideReferencePages,
 	sdkPlanGuide
 ];

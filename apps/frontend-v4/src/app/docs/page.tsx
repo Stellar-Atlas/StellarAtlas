@@ -48,7 +48,9 @@ export default async function DocsPageIndex(): Promise<React.JSX.Element> {
 					<Link href="/docs/datasets">dataset coverage</Link>. Imported history
 					is not necessarily current-chain state.{' '}
 					<Link href="/docs/services">Horizon, RPC and archive downloads</Link>{' '}
-					have separate coverage.
+					have separate coverage. For current order books and pool reserves, use
+					the{' '}
+					<Link href="/docs/market-data">market snapshot and WebSocket</Link>.
 				</p>
 				<h2 id="resources">Browse all API resources</h2>
 				<p>

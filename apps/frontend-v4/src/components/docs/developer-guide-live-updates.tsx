@@ -16,6 +16,11 @@ export const liveUpdatesGuide: DeveloperGuidePage = {
 			content: (
 				<>
 					<p>
+						For individual offers and Classic pool reserves, use the{' '}
+						<a href="/docs/market-data">market snapshot and WebSocket</a>. That
+						stream sends changes for each applied ledger.
+					</p>
+					<p>
 						<code>wss://api.stellaratlas.io/v1/stream/data</code> reports newly
 						published dataset batches. It does not repeatedly send entire tables
 						or stream every contract event.
