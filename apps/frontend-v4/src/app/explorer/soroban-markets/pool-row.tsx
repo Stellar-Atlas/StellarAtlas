@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { amount, symbol, short, poolName, funded, venues } from './labels';
+import { poolRate } from './pool-rate';
 import { PoolActivity } from './pool-activity';
 import { ProtocolIcon } from './protocols';
 import { snapshotLedger } from './snapshots';
@@ -34,6 +35,65 @@ function Mark({ token }: { readonly token: MarketToken }): React.JSX.Element {
 				/>
 			) : (
 				code.slice(0, 1).toUpperCase()
+			)}
+		</span>
+	);
+}
+
+const spotUsd = new Intl.NumberFormat('en-US', {
+	style: 'currency',
+	currency: 'USD',
+	maximumSignificantDigits: 6
+});
+const displayRate = new Intl.NumberFormat('en-US', {
+	maximumSignificantDigits: 7
+});
+function PoolPrice({
+	pool,
+	prices
+}: {
+	pool: MarketPool;
+	prices: Map<string, Estimate>;
+}) {
+	const [a, b] = pool.tokens;
+	const ratio = poolRate(pool);
+	if (!a || !b || !ratio)
+		return (
+			<span className={styles.prices}>
+				{pool.tokens.map((t) => (
+					<span key={t.id}>
+						{symbol(t)} <strong>{usd(prices.get(t.id)?.price ?? null)}</strong>
+					</span>
+				))}
+				<small>USD reference only</small>
+			</span>
+		);
+	const inverse = b.asset === 'native' || a.asset?.startsWith('USDC:');
+	const [base, quote, price] = inverse
+		? ([b, a, 1 / ratio] as const)
+		: ([a, b, ratio] as const);
+	const mark = prices.get(quote.id);
+	const priceUsd =
+		mark && !mark.path.includes(base.id) ? price * mark.price : null;
+	const formatted =
+		price > 1e10 || price < 1e-7
+			? price.toExponential(5)
+			: displayRate.format(price);
+	return (
+		<span
+			className={styles.prices}
+			title="Spot rate before swap fees and price impact. USD uses the quote token’s market reference."
+		>
+			<span>1 {symbol(base)} =</span>
+			<span>
+				<strong>
+					{formatted} {symbol(quote)}
+				</strong>
+			</span>
+			{priceUsd !== null && Number.isFinite(priceUsd) && (
+				<small>
+					≈ {spotUsd.format(priceUsd)} per {symbol(base)}
+				</small>
 			)}
 		</span>
 	);
@@ -112,14 +172,7 @@ export function PoolRow({
 						'Fee unavailable'
 					)}
 				</span>
-				<span className={styles.prices}>
-					{pool.tokens.map((token) => (
-						<span key={token.id}>
-							{symbol(token)}{' '}
-							<strong>{usd(prices.get(token.id)?.price ?? null)}</strong>
-						</span>
-					))}
-				</span>
+				<PoolPrice pool={pool} prices={prices} />
 				<span className={styles.reserves}>
 					{pool.tokens.map((token) => (
 						<span key={token.id}>
@@ -190,7 +243,8 @@ export function PoolRow({
 							)}
 							<p>
 								{mark
-									? usd(mark.price) +
+									? 'Market reference: ' +
+										usd(mark.price) +
 										' per token' +
 										(qty !== null ? ' · ≈ ' + usd(qty * mark.price) : '')
 									: 'No USD estimate'}

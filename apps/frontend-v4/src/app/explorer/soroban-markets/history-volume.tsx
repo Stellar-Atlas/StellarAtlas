@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { recordValue } from '../../../api/explorer-analytics';
-import { isClassicAccount, isContractAccount } from '../../../domain/classic-account';
+import {
+	isClassicAccount,
+	isContractAccount
+} from '../../../domain/classic-account';
 import type { PoolEvent } from './history-decoder';
 import { amount, short, symbol } from './labels';
 import { type Mark, units, usd } from './prices';
@@ -10,7 +13,12 @@ import styles from './markets.module.css';
 export const periods = ['Recent', '24h', '7d', '30d', 'All indexed'] as const;
 export type Period = (typeof periods)[number];
 type Indexed = Exclude<Period, 'Recent'>;
-type VolumeRow = { account: string | null; token: string; raw: string; swaps: number };
+type VolumeRow = {
+	account: string | null;
+	token: string;
+	raw: string;
+	swaps: number;
+};
 type Page = {
 	first: number;
 	last: number;
@@ -20,6 +28,60 @@ type Page = {
 	nextCursor: string | null;
 };
 type Props = { pool: Pool; prices: Map<string, Mark> };
+
+// Pool objects change with the live feed. Read the latest one without
+// restarting the request or discarding the visible snapshot at every close.
+export function useMarketSnapshot<T>(
+	scope: string,
+	load: (signal: AbortSignal, previous: T | undefined) => Promise<T>
+) {
+	const [data, save] = useState<T>();
+	const [failed, fail] = useState(false);
+	const read = useEffectEvent((signal: AbortSignal) => load(signal, data));
+	useEffect(() => {
+		let timer: number | undefined;
+		let running: AbortController | undefined;
+		let stopped = false;
+		async function update() {
+			if (stopped || running || document.hidden || !navigator.onLine) return;
+			window.clearTimeout(timer);
+			running = new AbortController();
+			const { signal } = running;
+			try {
+				const value = await read(signal);
+				if (!signal.aborted) {
+					save(value);
+					fail(false);
+				}
+			} catch {
+				if (!signal.aborted) fail(true);
+			} finally {
+				running = undefined;
+				if (!stopped && !document.hidden && navigator.onLine)
+					timer = window.setTimeout(update, signal.aborted ? 0 : 30_000);
+			}
+		}
+		function visibility() {
+			if (document.hidden || !navigator.onLine) {
+				window.clearTimeout(timer);
+				running?.abort();
+			} else void update();
+		}
+		document.addEventListener('visibilitychange', visibility);
+		window.addEventListener('online', visibility);
+		window.addEventListener('offline', visibility);
+		void update();
+		return () => {
+			stopped = true;
+			window.clearTimeout(timer);
+			running?.abort();
+			document.removeEventListener('visibilitychange', visibility);
+			window.removeEventListener('online', visibility);
+			window.removeEventListener('offline', visibility);
+		};
+	}, [scope]);
+	return { data, failed };
+}
 
 function count(value: unknown) {
 	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
@@ -32,16 +94,22 @@ async function requestVolume(
 	period: Indexed,
 	signal: AbortSignal,
 	after: string | null
-): Promise<Page> {
-	const query = new URLSearchParams({ period: period === 'All indexed' ? 'all' : period });
+): Promise<Page | null> {
+	const query = new URLSearchParams({
+		period: period === 'All indexed' ? 'all' : period
+	});
 	if (after) query.set('after', after);
 	const path =
-		'https://api.stellaratlas.io/v1/markets/pools/' + encodeURIComponent(poolId) + '/volume?' + query;
+		'https://api.stellaratlas.io/v1/markets/pools/' +
+		encodeURIComponent(poolId) +
+		'/volume?' +
+		query;
 	const response = await fetch(path, {
 		signal,
 		credentials: 'omit',
 		headers: { accept: 'application/json' }
 	});
+	if (after && response.status === 409) return null;
 	if (!response.ok) throw new Error('Volume history unavailable');
 	const page = recordValue(await response.json());
 	const first = count(page.first),
@@ -52,7 +120,8 @@ async function requestVolume(
 		first > last ||
 		typeof partial !== 'boolean' ||
 		!Array.isArray(page.rows) ||
-		(nextCursor !== null && (typeof nextCursor !== 'string' || !nextCursor || nextCursor === after))
+		(nextCursor !== null &&
+			(typeof nextCursor !== 'string' || !nextCursor || nextCursor === after))
 	) {
 		throw new Error('Invalid volume page');
 	}
@@ -60,7 +129,8 @@ async function requestVolume(
 		const { account, token, raw } = row;
 		if (
 			(account !== null &&
-				(typeof account !== 'string' || (!isClassicAccount(account) && !isContractAccount(account)))) ||
+				(typeof account !== 'string' ||
+					(!isClassicAccount(account) && !isContractAccount(account)))) ||
 			typeof token !== 'string' ||
 			!isContractAccount(token) ||
 			typeof raw !== 'string' ||
@@ -72,11 +142,16 @@ async function requestVolume(
 	return { first, last, swaps, partial, rows, nextCursor };
 }
 
-export function RecentVolume({ pool, prices, events }: Props & { events: PoolEvent[] }) {
+export function RecentVolume({
+	pool,
+	prices,
+	events
+}: Props & { events: PoolEvent[] }) {
 	const rows: VolumeRow[] = [];
 	for (const event of events) {
 		const input = event.amounts[0];
-		if (event.kind === 'swap' && input) rows.push({ ...input, account: event.account, swaps: 1 });
+		if (event.kind === 'swap' && input)
+			rows.push({ ...input, account: event.account, swaps: 1 });
 	}
 	return <VolumeRows pool={pool} prices={prices} rows={rows} />;
 }
@@ -129,10 +204,10 @@ function VolumeRows({ pool, prices, rows }: Props & { rows: VolumeRow[] }) {
 		<>
 			<p>
 				<strong>
-					{swaps.toLocaleString('en-US')} decoded {swaps === 1 ? 'swap' : 'swaps'}
+					{swaps.toLocaleString('en-US')} decoded{' '}
+					{swaps === 1 ? 'swap' : 'swaps'}
 				</strong>
-				{priced > 0 && <> · {usd(total)} at current estimated prices</>} · Input only, not historical
-				USD. Contract callers can represent multiple users.
+				{priced > 0 && <> · {usd(total)} at current estimated prices</>}
 				{thin && ' Includes thin markets.'}
 				{unpriced > 0 &&
 					' ' +
@@ -157,18 +232,28 @@ function VolumeRows({ pool, prices, rows }: Props & { rows: VolumeRow[] }) {
 					);
 				})}
 			</div>
-			{!ranks.length && <p>No priced swaps with a known caller in these records.</p>}
+			{!ranks.length && (
+				<p>No priced swaps with a known caller in these records.</p>
+			)}
 			<div className={styles.scroller}>
 				{ranks.map(([id, row], i) => (
 					<div key={id} className={styles.rank}>
 						<span>
 							{i + 1}.{' '}
-							<a href={'/explorer/' + (id.startsWith('G') ? 'accounts/' : 'contracts/') + id} title={id}>
+							<a
+								href={
+									'/explorer/' +
+									(id.startsWith('G') ? 'accounts/' : 'contracts/') +
+									id
+								}
+								title={id}
+							>
 								{short(id)}
 							</a>
 						</span>
 						<span>
-							{row.swaps.toLocaleString('en-US')} {row.swaps === 1 ? 'swap' : 'swaps'}
+							{row.swaps.toLocaleString('en-US')}{' '}
+							{row.swaps === 1 ? 'swap' : 'swaps'}
 						</span>
 						<strong>{usd(row.total)}</strong>
 						<i style={{ width: (row.total / peak) * 100 + '%' }} />
@@ -179,60 +264,81 @@ function VolumeRows({ pool, prices, rows }: Props & { rows: VolumeRow[] }) {
 	);
 }
 
-export function HistoryVolume({ pool, prices, period }: Props & { period: Indexed }) {
-	const [page, setPage] = useState<Page>();
-	const [pending, setPending] = useState(true);
-	const [failed, setFailed] = useState(false);
-	const [query, request] = useState<{ after: string | null }>({ after: null });
-	useEffect(() => {
-		const controller = new AbortController();
-		const { signal } = controller;
-		setPending(true);
-		setFailed(false);
-		requestVolume(pool.id, period, signal, query.after)
-			.then((data) => {
-				if (signal.aborted) return;
-				setPage((old) => {
-					if (!old || !query.after) return data;
-					if (old.first !== data.first || old.last !== data.last || old.nextCursor !== query.after)
-						return { ...old, nextCursor: null, partial: true };
-					return { ...data, partial: old.partial || data.partial, rows: old.rows.concat(data.rows) };
-				});
-			})
-			.catch(() => {
-				if (!signal.aborted) setFailed(true);
-			})
-			.finally(() => {
-				if (!signal.aborted) setPending(false);
-			});
-		return () => controller.abort();
-	}, [pool.id, period, query]);
+type Window = Page & { depth: number; firstCursor: string | null };
+
+async function loadWindow(
+	id: string,
+	period: Indexed,
+	depth: number,
+	signal: AbortSignal,
+	previous?: Window
+): Promise<Window> {
+	const get = (cursor: string | null) =>
+		requestVolume(id, period, signal, cursor);
+	// A cursor pins the range and revision. Reuse loaded pages only while
+	// that revision is still current. A backfill invalidates the entire chain.
+	let result = previous;
+	if (!result || depth <= result.depth) {
+		const first = await get(null);
+		if (!first) throw new Error('Missing volume page');
+		if (first.nextCursor && first.nextCursor === result?.firstCursor)
+			return result;
+		result = { ...first, depth: 1, firstCursor: first.nextCursor };
+	}
+	while (result.depth < depth && result.nextCursor) {
+		const next = await get(result.nextCursor);
+		if (!next && result === previous)
+			return loadWindow(id, period, depth, signal);
+		if (!next || result.first !== next.first || result.last !== next.last)
+			throw new Error('Volume range changed');
+		result = {
+			...result,
+			depth: result.depth + 1,
+			nextCursor: next.nextCursor,
+			partial: result.partial || next.partial,
+			rows: result.rows.concat(next.rows),
+			swaps: result.swaps + next.swaps
+		};
+	}
+	return { ...result, depth };
+}
+
+export function HistoryVolume({
+	pool,
+	prices,
+	period
+}: Props & { period: Indexed }) {
+	const [depth, extend] = useState(1);
+	const { data: page, failed } = useMarketSnapshot<Window>(
+		pool.id + period + depth,
+		(signal, previous) => loadWindow(pool.id, period, depth, signal, previous)
+	);
 	return (
 		<>
 			<div className={styles.sources}>
 				{page && (
 					<span>
-						Indexed ledgers {page.first.toLocaleString('en-US')}–{page.last.toLocaleString('en-US')}
+						Indexed ledgers {page.first.toLocaleString('en-US')}–
+						{page.last.toLocaleString('en-US')}
 						{page.partial && ' · Partial coverage'}
 					</span>
 				)}
-				{pending && <span role="status">Loading indexed volume…</span>}
+				{!page && !failed && <span role="status">Loading indexed volume…</span>}
 				{failed && (
-					<span role="status">Indexed volume unavailable.{page && ' Showing earlier results.'}</span>
+					<span role="status">
+						Indexed volume unavailable.{page && ' Showing earlier results.'}
+					</span>
 				)}
-				<button type="button" disabled={pending} onClick={() => request({ after: null })}>
-					Refresh volume
-				</button>
 			</div>
 			{page && (
 				<>
 					{page.nextCursor && (
 						<div className={styles.sources}>
-							<span>Totals and ranks reflect loaded rows only.</span>
+							<span>Totals for loaded rows</span>
 							<button
 								type="button"
-								disabled={pending}
-								onClick={() => request({ after: page.nextCursor })}
+								disabled={page.depth < depth}
+								onClick={() => extend(depth + 1)}
 							>
 								Load more
 							</button>

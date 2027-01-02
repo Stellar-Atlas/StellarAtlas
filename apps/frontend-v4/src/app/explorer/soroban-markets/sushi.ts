@@ -97,7 +97,16 @@ function decode(
 		return null;
 	const pair = catalog.get(id);
 	const instance = obj(obj(data.val).contract_instance);
-	if (!pair || obj(instance.executable).wasm !== wasm) return null;
+	return pair ? decodeSushi(id, instance, ledger, pair) : null;
+}
+
+export function decodeSushi(
+	id: string,
+	instance: RecordValue,
+	ledger: number,
+	pair: RecordValue[]
+): Pool | null {
+	if (obj(instance.executable).wasm !== wasm) return null;
 	const storage = fields(instance.storage);
 	const params = fields(storage.get('params')?.map);
 	if (

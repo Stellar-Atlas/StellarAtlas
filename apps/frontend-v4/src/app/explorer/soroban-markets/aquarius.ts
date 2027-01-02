@@ -66,7 +66,7 @@ function fields(storage: unknown, enums = false) {
 	return map;
 }
 
-async function instances(
+export async function instances(
 	ids: Set<string>,
 	signal: AbortSignal,
 	visit: (id: string, instance: Row, ledger: number) => void
@@ -115,7 +115,11 @@ async function instances(
 	}
 }
 
-function decode(id: string, instance: Row, ledger: number): Pool | null {
+export function decodeAquarius(
+	id: string,
+	instance: Row,
+	ledger: number
+): Pool | null {
 	const wasm = row(instance.executable).wasm;
 	if (wasm !== constant && wasm !== stable && wasm !== concentrated)
 		return null;
@@ -241,7 +245,7 @@ export async function loadAquarius(signal: AbortSignal): Promise<Pool[]> {
 	}
 	const pools: Pool[] = [];
 	await instances(ids, signal, (id, instance, ledger) => {
-		const pool = decode(id, instance, ledger);
+		const pool = decodeAquarius(id, instance, ledger);
 		if (pool) pools.push(pool);
 	});
 	if (!pools.length) throw new Error('No matching Aquarius pool instances');
