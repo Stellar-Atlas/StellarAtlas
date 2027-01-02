@@ -177,7 +177,9 @@ export function PoolActivity({
 		pool.tokens.some((t) => /^\d+$/.test(t.raw)) ||
 		page?.events.some((e) => e.kind === 'liquidity') ||
 		!!extra?.events.length;
-	const bands = pool.venue === 'sushi' && pool.kind === 'Concentrated';
+	const bands =
+		(pool.venue === 'sushi' || pool.venue === 'aquarius') &&
+		pool.kind === 'Concentrated';
 	const shares =
 		bands ||
 		(pool.kind !== 'Concentrated' &&

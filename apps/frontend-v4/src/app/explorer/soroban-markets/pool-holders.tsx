@@ -20,8 +20,10 @@ function percent(raw: string, supply: string | null) {
 }
 
 export function Holders({ pool }: { pool: Pool; sequence: number }) {
-	if (pool.kind === 'Concentrated' && pool.venue === 'sushi')
+	if (pool.kind === 'Concentrated') {
+		if (pool.venue !== 'sushi' && pool.venue !== 'aquarius') return null;
 		return <LiquidityBands key={pool.id} pool={pool} />;
+	}
 	return <ShareBalances key={pool.id} pool={pool} />;
 }
 
