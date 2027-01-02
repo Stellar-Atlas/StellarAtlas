@@ -62,7 +62,7 @@ export function PoolRow({ pool, current }: {
 				<span className={styles.protocol}>
 					{venues[pool.venue]} <small>{pool.kind}{pool.weights && ' ' + pool.weights.join('/')}</small>
 				</span>
-				<span className={styles.fee}>{fee ?? '—'}<span> fee</span></span>
+				<span className={styles.fee}>{fee ? <>{fee}<span> fee</span></> : 'Fee unavailable'}</span>
 				<span className={styles.reserves}>
 					{pool.tokens.map(token => (
 						<span key={token.id}><strong>{amount(token)}</strong> <span>{symbol(token)}</span></span>

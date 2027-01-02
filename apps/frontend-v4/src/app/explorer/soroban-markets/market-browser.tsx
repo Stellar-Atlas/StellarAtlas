@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { funded, poolName, PoolRow, venues } from './pool-row';
+import { funded, poolName, PoolRow, symbol, venues } from './pool-row';
 import { type Pool, useReserves } from './use-reserves';
 import styles from './markets.module.css';
 
@@ -10,12 +10,23 @@ const nameOrder = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }
 
 function rank(pool: Pool): number {
 	if (!funded(pool) || pool.paused) return 3;
-	if (pool.tokens.some(t => t.asset === 'native')) return 0;
+	if (pool.tokens.some(t => t.asset === 'native')) {
+		return pool.tokens.some(t => t.asset?.startsWith('USDC:')) ? -1 : 0;
+	}
 	if (pool.tokens.some(t => t.asset?.startsWith('USDC:'))) return 1;
 	return 2;
 }
 
-function match(pool: Pool, terms: string[]): boolean {
+function match(pool: Pool, terms: string[], exactPair: boolean): boolean {
+	if (exactPair) {
+		const symbols = pool.tokens.map(t => symbol(t).toLowerCase());
+		return terms.every(term => {
+			const index = symbols.indexOf(term);
+			if (index === -1) return false;
+			symbols.splice(index, 1);
+			return true;
+		});
+	}
 	const text = [pool.id, pool.venue, pool.kind, poolName(pool),
 		...pool.tokens.flatMap(t => [t.id, t.asset])].join(' ').toLowerCase();
 	return terms.every(term => text.includes(term));
@@ -30,10 +41,11 @@ export function MarketBrowser(): React.JSX.Element {
 	const loading = sequence === null;
 	const filtered = !!(venue || filter || search);
 	const matches = useMemo(() => {
-		const terms = search.trim().toLowerCase().split(/[\s/]+/);
+		const terms = search.trim().toLowerCase().split(/[\s/]+/).filter(Boolean);
+		const exactPair = search.includes('/') && terms.length > 1;
 		return pools.filter(pool => (!venue || venue === pool.venue) &&
 			(!filter || (filter === 'changed' ? pool.changedAt !== null : filter === pool.kind)) &&
-			match(pool, terms)).sort((a, b) => rank(a) - rank(b) ||
+			match(pool, terms, exactPair)).sort((a, b) => rank(a) - rank(b) ||
 				nameOrder.compare(poolName(a), poolName(b)) || a.venue.localeCompare(b.venue) ||
 				(a.feeBps ?? 0) - (b.feeBps ?? 0) || a.id.localeCompare(b.id));
 	}, [pools, venue, search, filter]);
