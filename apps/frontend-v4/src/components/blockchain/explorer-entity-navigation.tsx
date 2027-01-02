@@ -11,6 +11,7 @@ import { titleCase } from './explorer-entity-config';
 import styles from './explorer-entity.module.css';
 
 const directories = [
+	{ id: 'soroban-markets', label: 'Soroban markets', href: '/explorer/soroban-markets' },
 	{ id: 'address-directory', label: 'Address directory', href: '/explorer/address-directory' },
 	{ id: 'verified-contracts', label: 'Verified contracts', href: verifiedContractsPath }
 ];

@@ -53,6 +53,7 @@
 		padding-inline: .35rem;
 		overflow-wrap: anywhere;
 	}
+	.navigationDirectories a:first-child { grid-column: 1 / -1; }
 	.navigationPicker {
 		display: block;
 		min-width: 0;
