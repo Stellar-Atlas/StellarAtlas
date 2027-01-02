@@ -184,3 +184,25 @@
 	.lookup input { flex-basis: 100%; }
 	.tools select { font-size: .85rem; }
 }
+
+
+
+.stat { position: relative; }
+.stats .statTitle {
+	display: flex; align-items: center; justify-content: space-between; gap: .3rem;
+	border: 0; background: transparent; padding: 0; min-height: 1.6rem; width: 100%;
+	text-align: left; font-size: .84rem; color: var(--muted); cursor: help;
+}
+.statTitle svg { color: var(--accent); flex-shrink: 0; }
+.explanation {
+	position: absolute; top: calc(100% - .2rem); left: 0; z-index: 8;
+	width: min(19rem, 84vw); padding: .8rem 1rem; text-align: left;
+	line-height: 1.5; font-size: .88rem; color: var(--text);
+	border: 1px solid var(--accent); background: var(--panel); border-radius: .75rem;
+	box-shadow: 0 .75rem 2.5rem #05071c55;
+}
+.stat:last-child .explanation { right: 0; left: auto; }
+@media (max-width: 900px) {
+	.stat:nth-child(even) .explanation { right: 0; left: auto; }
+	.stats .statTitle { font-size: .76rem; }
+}

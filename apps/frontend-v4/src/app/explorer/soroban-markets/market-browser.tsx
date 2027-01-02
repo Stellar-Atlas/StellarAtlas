@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { funded, poolName, symbol, venues } from './labels';
 import { PoolRow } from './pool-row';
+import { MarketStat } from './market-stat';
 import { Protocols } from './protocols';
 import {
 	useMarketNames,
@@ -185,27 +186,23 @@ export function MarketBrowser(): React.JSX.Element {
 			{!loading && (
 				<>
 					<div className={styles.stats}>
-						<div>
-							<span>Protocols</span>
+						<MarketStat title="Protocols" help="Protocols represented in this catalogue. Streamed pools receive reserve updates over a live connection. The other pools use periodic snapshots.">
 							<strong>{protocols.size}</strong>
 							<small>{live.length} streamed pools</small>
-						</div>
-						<div>
-							<span>Assets priced</span>
+						</MarketStat>
+						<MarketStat title="Assets priced" help="Distinct token contracts with a USD estimate, out of all tokens. An asset is thin when the weakest step on its best pricing route to USDC has less than $100 of estimated depth. This is not a guaranteed swap quote.">
 							<strong>
 								{prices.size} / {tokens.size}
 							</strong>
-							<small>{shallow} thin routes</small>
-						</div>
-						<div>
-							<span>Priced pools</span>
+							<small>{shallow} assets with thin pricing</small>
+						</MarketStat>
+						<MarketStat title="Priced pools" help="Pools with a USD estimate for every token, out of all pools. Pools missing a price are excluded rather than valued at zero.">
 							<strong>
 								{priced.length} / {pools.length}
 							</strong>
 							<small>Every leg priced</small>
-						</div>
-						<div>
-							<span>XLM · USD estimate</span>
+						</MarketStat>
+						<MarketStat title="XLM · USD estimate" help="The estimated price of one XLM using Circle USDC as a $1 reference. Atlas chooses the route with the greatest depth at its weakest step. This estimate excludes fees and price impact.">
 							<strong>
 								{usd(
 									prices.get(
@@ -214,7 +211,7 @@ export function MarketBrowser(): React.JSX.Element {
 								)}
 							</strong>
 							<small>Circle USDC reference</small>
-						</div>
+						</MarketStat>
 					</div>
 					<div className={styles.sources}>
 						<strong>RPC snapshots</strong>

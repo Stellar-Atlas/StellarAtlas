@@ -125,10 +125,11 @@ export async function loadBands(pool: Pool, signal: AbortSignal, wide = false) {
 		Math.min(indexes.length - capacity, cursor - Math.floor(capacity / 2))
 	);
 	const ticks = indexes.slice(start, start + capacity);
+	// Some initialized ticks have archived state. Keep the live rows and
+	// verify the instance and bitmap again before using any of their deltas.
 	const { data, ledger } = await read(
 		[...keys, ...ticks.map((i) => key(id, 'Tick', i))],
-		signal,
-		true
+		signal
 	);
 	const current = state(data, id);
 	check(
@@ -137,7 +138,9 @@ export async function loadBands(pool: Pool, signal: AbortSignal, wide = false) {
 	);
 	const net = values(data, id, 'Tick');
 	const changes = ticks.map((t) => {
-		const map = net.get(t)?.map;
+		const entry = net.get(t);
+		if (!entry) return null;
+		const map = entry.map;
 		const raw = field(map, 'liquidity_net').i128;
 		check(
 			field(map, 'initialized').bool === true &&
@@ -146,27 +149,40 @@ export async function loadBands(pool: Pool, signal: AbortSignal, wide = false) {
 		);
 		const value = BigInt(raw);
 		check(value >= -(1n << 127n) && value < 1n << 127n);
-		return { tick: t, value };
+		return value;
 	});
 	const { active, tick } = current;
 	check(Math.abs(Math.floor(tick / (spacing * 256)) - center) <= radius);
 	if (indexes.length > ticks.length)
 		check(indexes.filter((i) => i <= tick).length === cursor);
-	let liquidity = active;
-	for (const change of changes)
-		if (change.tick <= tick) liquidity -= change.value;
-	const bands = [];
-	for (const [i, row] of changes.entries()) {
-		liquidity += row.value;
-		check(liquidity >= 0n && liquidity < 1n << 128n);
-		const upper = changes[i + 1]?.tick;
-		if (upper !== undefined)
-			bands.push({
-				lower: row.tick,
-				upper,
-				liquidity,
-				active: row.tick <= tick && tick < upper
-			});
+	// The bitmap supplies boundaries; only crossing one needs its net change.
+	// Stop each direction independently. Never bridge an unavailable tick.
+	const pivot = ticks.filter((t) => t <= tick).length;
+	const levels = new Map<number, bigint>([[pivot - 1, active]]);
+	for (const direction of [-1, 1]) {
+		let liquidity = active;
+		let i = pivot - 1;
+		while (i + direction >= 0 && i + direction < ticks.length - 1) {
+			const delta = changes[direction > 0 ? i + 1 : i];
+			if (delta === null || delta === undefined) break;
+			liquidity += direction > 0 ? delta : -delta;
+			check(liquidity >= 0n && liquidity < 1n << 128n);
+			i += direction;
+			levels.set(i, liquidity);
+		}
 	}
-	return { ledger, tick, active, bands };
+	const bands = ticks.slice(0, -1).flatMap((lower, i) => {
+		const liquidity = levels.get(i);
+		const upper = ticks[i + 1];
+		return liquidity === undefined || upper === undefined
+			? []
+			: [{ lower, upper, liquidity, active: i === pivot - 1 }];
+	});
+	return {
+		ledger,
+		tick,
+		active,
+		bands,
+		partial: bands.length < indexes.length - 1
+	};
 }

@@ -1,3 +1,4 @@
+/// <reference types="next/image-types/global" />
 import { useEffect, useMemo, useState } from 'react';
 import {
 	recordValue,
@@ -7,6 +8,8 @@ import {
 import { classicAssetIdentity } from '../../../api/explorer-current-account';
 import { isContractAccount } from '../../../domain/classic-account';
 import { instanceKey } from './ledger-key';
+import usdc from './marks/usdc.svg';
+import xlm from './marks/xlm.svg';
 import type { Pool } from './use-reserves';
 
 export type MarketToken = Pool['tokens'][number] & {
@@ -15,8 +18,25 @@ export type MarketToken = Pool['tokens'][number] & {
 };
 export type MarketPool = Omit<Pool, 'tokens'> & { tokens: MarketToken[] };
 type Identity = Partial<Pick<MarketToken, 'label' | 'asset' | 'name' | 'logo'>>;
-const native = 'CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA';
+const atlas = 'https://api.stellaratlas.io';
 const logoPath = /^\/v1\/asset-logos\/[a-f0-9]{64}\.(?:png|jpg|webp|gif)$/;
+
+// XLM has no issuer TOML; Circle publishes an SVG outside the raster cache.
+// Bind reviewed local marks to mainnet contract IDs, never to a ticker alone.
+const builtins = new Map<string, { asset: string; name: string; logo: string }>([
+	[
+		'CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA',
+		{ asset: 'native', name: 'Stellar Lumens', logo: xlm.src }
+	],
+	[
+		'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75',
+		{
+			asset: 'USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+			name: 'Circle USDC',
+			logo: usdc.src
+		}
+	]
+]);
 
 function displayName(v: unknown): string | undefined {
 	if (
@@ -73,7 +93,7 @@ async function contractNames(ids: string[], signal: AbortSignal) {
 	for (let i = 0; i < ids.length; i += 200) {
 		const page = ids.slice(i, i + 200);
 		const expected = new Set(page);
-		const response = await fetch('https://api.stellaratlas.io/rpc', {
+		const response = await fetch(atlas + '/rpc', {
 			method: 'POST',
 			credentials: 'omit',
 			referrerPolicy: 'no-referrer',
@@ -141,7 +161,7 @@ export function useMarketNames(
 		return result;
 	}, [pools, aquarius, soroswap, sushi]);
 	const key = [...known]
-		.filter(([id, token]) => id !== native && !token.asset)
+		.filter(([id, token]) => !builtins.has(id) && !token.asset)
 		.map(([id]) => id)
 		.sort()
 		.join(',');
@@ -169,8 +189,8 @@ export function useMarketNames(
 			pools.map((pool) => ({
 				...pool,
 				tokens: pool.tokens.map((t) => {
-					if (t.id === native)
-						return { ...t, asset: 'native', name: 'Stellar Lumens' };
+					const builtin = builtins.get(t.id);
+					if (builtin) return { ...t, ...builtin };
 					const meta = names.get(t.id);
 					const snapshot = known.get(t.id);
 					return {
@@ -209,7 +229,7 @@ function issuerClaim(
 		entry.logoStatus === 'ready' &&
 		typeof entry.logoUrl === 'string' &&
 		logoPath.test(entry.logoUrl)
-			? entry.logoUrl
+			? atlas + entry.logoUrl
 			: undefined;
 	return { name: displayName(entry.name), logo };
 }
@@ -220,6 +240,7 @@ export function useIssuerLogos(visible: MarketPool[]): MarketPool[] {
 	for (const pool of visible)
 		for (const token of pool.tokens) {
 			if (
+				!token.logo &&
 				token.asset &&
 				token.asset !== 'native' &&
 				classicAssetIdentity(token.asset)
@@ -245,7 +266,7 @@ export function useIssuerLogos(visible: MarketPool[]): MarketPool[] {
 			controller.signal,
 			AbortSignal.timeout(5000)
 		]);
-		void requestExplorerJson('/v1/asset-metadata?' + query, signal)
+		void requestExplorerJson(atlas + '/v1/asset-metadata?' + query, signal)
 			.catch(() => null)
 			.then((data) => {
 				if (controller.signal.aborted) return;

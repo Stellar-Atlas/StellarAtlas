@@ -55,6 +55,12 @@ export function LiquidityBands({ pool }: { pool: Pool }) {
 				)
 			) : (
 				<>
+					{data.partial && (
+						<p>
+							Showing only ranges confirmed from the current tick. Some
+							boundaries are archived or outside the selected window.
+						</p>
+					)}
 					{!data.bands.some((b) => b.active) && (
 						<p>
 							The selected range does not contain both boundaries of the active
