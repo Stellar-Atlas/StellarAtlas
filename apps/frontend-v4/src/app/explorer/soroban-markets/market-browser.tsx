@@ -65,13 +65,7 @@ function match(pool: MarketPool, terms: string[], exactPair: boolean): boolean {
 
 export function MarketBrowser(): React.JSX.Element {
 	const { pools: live, sequence, status, retry } = useReserves();
-	const {
-		pools: rows,
-		aquarius,
-		sushi,
-		soroswap,
-		refresh
-	} = useSnapshots(live);
+	const { pools: rows, aquarius, sushi, soroswap } = useSnapshots(live);
 	const pools = useMarketNames(
 		rows,
 		aquarius.pools,
@@ -89,13 +83,6 @@ export function MarketBrowser(): React.JSX.Element {
 	const shallow = [...prices.values()].filter((p) => p.depth < 100).length;
 	const priced = pools.filter((p) => values.get(p.id) != null);
 	const protocols = new Set(pools.map((p) => p.venue));
-	const streamedIds = new Set(live.map((p) => p.id));
-	function sourceLabel(snapshot: Pool[]) {
-		if (!snapshot.length) return 'No pools';
-		const remaining = snapshot.filter((p) => !streamedIds.has(p.id)).length;
-		if (!remaining) return status === 'live' ? 'All streamed' : 'Reconnecting';
-		return remaining + ' snapshot only';
-	}
 	const latest = Math.max(
 		sequence ?? 0,
 		...pools.map((p) => snapshotLedger(p) ?? 0)
@@ -153,7 +140,11 @@ export function MarketBrowser(): React.JSX.Element {
 	}
 
 	return (
-		<section className={styles.browser} aria-label="Soroban liquidity pools">
+		<section
+			className={styles.browser}
+			aria-label="Soroban liquidity pools"
+			aria-busy={busy && loading}
+		>
 			<div className={styles.head}>
 				<h2>
 					Pools{' '}
@@ -167,7 +158,7 @@ export function MarketBrowser(): React.JSX.Element {
 				<div className={styles.feed}>
 					<span role="status" data-live={status === 'live'}>
 						{status === 'live'
-							? 'Reserve stream live'
+							? 'Live'
 							: status === 'connecting'
 								? 'Connecting…'
 								: 'Reconnecting…'}
@@ -193,23 +184,35 @@ export function MarketBrowser(): React.JSX.Element {
 			{!loading && (
 				<>
 					<div className={styles.stats}>
-						<MarketStat title="Protocols" help="Protocols represented in this catalogue. Streamed pools receive reserve updates over a live connection. Other pools use on-demand snapshots. Select Refresh snapshots to update them.">
+						<MarketStat
+							title="Protocols"
+							help="Protocols represented in this catalogue. Streamed pools receive reserve updates over a live connection. Other pools are checked periodically while this page is visible."
+						>
 							<strong>{protocols.size}</strong>
 							<small>{live.length} streamed pools</small>
 						</MarketStat>
-						<MarketStat title="Assets priced" help="Distinct token contracts with a USD estimate, out of all tokens. An asset is thin when the weakest step on its best pricing route to USDC has less than $100 of estimated depth. This is not a guaranteed swap quote.">
+						<MarketStat
+							title="Assets priced"
+							help="Distinct token contracts with a USD estimate, out of all tokens. An asset is thin when the weakest step on its best pricing route to USDC has less than $100 of estimated depth. This is not a guaranteed swap quote."
+						>
 							<strong>
 								{prices.size} / {tokens.size}
 							</strong>
 							<small>{shallow} assets with thin pricing</small>
 						</MarketStat>
-						<MarketStat title="Priced pools" help="Pools with a USD estimate for every token, out of all pools. Pools missing a price are excluded rather than valued at zero.">
+						<MarketStat
+							title="Priced pools"
+							help="Pools with a USD estimate for every token, out of all pools. Pools missing a price are excluded rather than valued at zero."
+						>
 							<strong>
 								{priced.length} / {pools.length}
 							</strong>
 							<small>Every leg priced</small>
 						</MarketStat>
-						<MarketStat title="XLM · USD estimate" help="The estimated price of one XLM using Circle USDC as a $1 reference. Atlas chooses the route with the greatest depth at its weakest step. This estimate excludes fees and price impact.">
+						<MarketStat
+							title="XLM · USD estimate"
+							help="The estimated price of one XLM using Circle USDC as a $1 reference. Atlas chooses the route with the greatest depth at its weakest step. This estimate excludes fees and price impact."
+						>
 							<strong>
 								{usd(
 									prices.get(
@@ -220,41 +223,11 @@ export function MarketBrowser(): React.JSX.Element {
 							<small>Circle USDC reference</small>
 						</MarketStat>
 					</div>
-					<div className={styles.sources}>
-						<strong>Reserve sources</strong>
-						{(
-							[
-								['Aquarius', aquarius],
-								['Sushi V3', sushi],
-								['Soroswap', soroswap]
-							] as const
-						).map(([name, source]) => (
-							<span key={name}>
-								{name} ·{' '}
-								{source.busy
-									? 'Updating…'
-									: source.failed
-										? source.pools.length
-											? 'Previous snapshot'
-											: 'Unavailable'
-										: sourceLabel(source.pools)}
-							</span>
-						))}
-						<button type="button" disabled={busy} onClick={refresh}>
-							<svg
-								width="15"
-								height="15"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								strokeWidth="1.8"
-								aria-hidden="true"
-							>
-								<path d="M21 5v6h-6M3 19v-6h6M20 10a8.5 8.5 0 0 0-15-3M4 14a8.5 8.5 0 0 0 15 3" />
-							</svg>
-							Refresh snapshots
-						</button>
-					</div>
+					{!busy && (aquarius.failed || sushi.failed || soroswap.failed) && (
+						<div className={styles.warning} role="status">
+							Some balances are out of date. Retrying automatically.
+						</div>
+					)}
 				</>
 			)}
 			<div className={styles.controls}>
@@ -422,9 +395,9 @@ export function MarketBrowser(): React.JSX.Element {
 					ratios are excluded. These are not trade quotes.
 				</p>
 				<p>
-					Streamed balances update at ledger close. Use Refresh snapshots for
-					pools marked Snapshot. Names and logos do not verify a token. Check
-					the issuer and contract in the expanded row.
+					Balances update automatically while you view this page. Names and
+					logos do not verify a token. Check the issuer and contract in the
+					expanded row.
 				</p>
 			</details>
 		</section>

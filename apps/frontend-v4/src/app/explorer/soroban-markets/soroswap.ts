@@ -203,10 +203,14 @@ async function instances(ids: Set<string>, signal: AbortSignal) {
 	return byId;
 }
 
-function pair(id: string, entry: Entry): Pool | null {
-	if (row(entry.instance.executable).wasm !== pairWasm) return null;
+export function decodeSoroswap(
+	id: string,
+	instance: Row,
+	ledger: number
+): Pool | null {
+	if (row(instance.executable).wasm !== pairWasm) return null;
 	const fields = new Map<number, Row>();
-	for (const item of list(entry.instance.storage)) {
+	for (const item of list(instance.storage)) {
 		const key = row(row(item).key).u32;
 		if (!uint(key)) continue;
 		if (fields.has(key)) return null;
@@ -229,7 +233,7 @@ function pair(id: string, entry: Entry): Pool | null {
 		id,
 		venue: 'soroswap',
 		kind: 'Constant product',
-		snapshotLedger: entry.ledger,
+		snapshotLedger: ledger,
 		// contracts/pair/src/lib.rs: ceil(amount_in * 3 / 1000) per input.
 		feeBps: 30,
 		observed: false,
@@ -281,7 +285,7 @@ export async function loadSoroswap(signal: AbortSignal): Promise<Pool[]> {
 	const pairs = await instances(await registry(signal), signal);
 	const pools: Pool[] = [];
 	for (const [id, entry] of pairs) {
-		const pool = pair(id, entry);
+		const pool = decodeSoroswap(id, entry.instance, entry.ledger);
 		if (pool) pools.push(pool);
 	}
 	const tokens = pools.flatMap((pool) => pool.tokens);
