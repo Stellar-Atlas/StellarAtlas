@@ -1,14 +1,15 @@
+import { LiquidityBands } from './lp-band-view';
 import { useEffect, useRef, useState } from 'react';
 import {
 	isClassicAccount,
 	isContractAccount
 } from '../../../domain/classic-account';
-import { loadHolders } from './holders';
+import { loadHolders, loadRanking, pageSize, type Ranking } from './holders';
 import { amount, short } from './labels';
 import type { Pool } from './use-reserves';
 import styles from './markets.module.css';
 
-type List = Awaited<ReturnType<typeof loadHolders>>;
+type List = Awaited<ReturnType<typeof loadHolders>> | Ranking;
 
 function percent(raw: string, supply: string | null) {
 	if (!supply || supply === '0' || BigInt(raw) > BigInt(supply)) return '—';
@@ -22,6 +23,10 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 	const valid =
 		pool.kind !== 'Concentrated' &&
 		['aquarius', 'phoenix', 'soroswap'].includes(pool.venue);
+	const [{ offset, pin }, page] = useState<{
+		offset: number;
+		pin: number | null;
+	}>({ offset: 0, pin: null });
 	const [query, search] = useState('');
 	const [owner, select] = useState('');
 	const [data, save] = useState<List>();
@@ -38,7 +43,10 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 		const at = latest.current;
 		save(undefined);
 		fail(false);
-		loadHolders(at.pool, at.sequence, signal, owner ? [owner] : [])
+		const pending = owner
+			? loadHolders(at.pool, at.sequence, signal, [owner])
+			: loadRanking(at.pool, offset, pin, signal);
+		pending
 			.then((result) => {
 				if (!signal.aborted) save(result);
 			})
@@ -46,29 +54,36 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 				if (!signal.aborted) fail(true);
 			});
 		return () => controller.abort();
-	}, [owner, valid, version]);
+	}, [owner, valid, version, pool.id, offset, pin]);
 	if (!valid)
-		return (
-			<p>
-				{pool.kind === 'Concentrated'
-					? 'This pool uses positions across tick ranges. Atlas does not yet index their owners.'
-					: 'Atlas does not yet index share balances for this pool.'}
-			</p>
+		return pool.kind === 'Concentrated' && pool.venue === 'sushi' ? (
+			<LiquidityBands key={pool.id} pool={pool} />
+		) : (
+			<p>Atlas does not yet index share balances for this pool.</p>
 		);
 	const id = query.trim();
+	const ranking = data && 'count' in data ? data : null;
+	function reset() {
+		page({ offset: 0, pin: null });
+		reload((n) => n + 1);
+	}
 	return (
 		<>
 			<p>
 				{owner
-					? 'Checking a single address.'
-					: 'Current LP shares, largest first. Candidates come from the latest 100 indexed share events in 20,000 ledgers. Inactive owners can be missing.'}
+					? 'Direct check of the latest available share balance.'
+					: ranking?.complete
+						? 'All indexed holders, ordered by share balance.'
+						: ranking
+							? 'Partial ranking. Missing history can affect balances and ranks. Check an address for its live balance.'
+							: 'Ranked by shares held. Check any address against the latest ledger.'}
 			</p>
 			<form
 				className={styles.lookup}
 				onSubmit={(e) => {
 					e.preventDefault();
 					select(id);
-					reload((n) => n + 1);
+					reset();
 				}}
 			>
 				<input
@@ -89,6 +104,7 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 						onClick={() => {
 							select('');
 							search('');
+							reset();
 						}}
 					>
 						Show ranking
@@ -103,18 +119,22 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 							{short(data.token)}
 						</a>
 						<span>
-							{data.checked} balances checked at{' '}
-							{data.ledger.toLocaleString('en-US')}
+							{ranking
+								? ranking.count.toLocaleString('en-US') + ' indexed holders'
+								: 'Live lookup'}{' '}
+							· Ledger {data.ledger.toLocaleString('en-US')}
 						</span>
-						{data.total && data.rows.length > 0 && (
-							<span>
-								{percent(
-									data.rows.reduce((s, r) => s + BigInt(r.raw), 0n).toString(),
-									data.total
-								)}{' '}
-								of outstanding shares shown
-							</span>
-						)}
+						{ranking?.sum &&
+							data.total &&
+							BigInt(ranking.sum) <= BigInt(data.total) &&
+							data.total !== '0' && (
+								<span>
+									{percent(ranking.sum, data.total)} of supply indexed
+								</span>
+							)}
+						<button type="button" onClick={reset}>
+							Refresh
+						</button>
 					</div>
 					{!data.rows.length && (
 						<p>
@@ -122,11 +142,16 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 							establish a zero balance.
 						</p>
 					)}
-					<div className={styles.scroller}>
+					<div
+						key={data.ledger + ':' + offset + ':' + owner}
+						className={styles.scroller}
+					>
 						{data.rows.map((r, i) => (
 							<div key={r.owner} className={styles.rank}>
 								<span>
-									{i + 1}.{' '}
+									{ranking
+										? (offset + i + 1).toLocaleString('en-US') + '. '
+										: ''}
 									<a
 										title={r.owner}
 										href={
@@ -151,16 +176,49 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 							</div>
 						))}
 					</div>
+					{ranking && ranking.count > pageSize && (
+						<nav className={styles.sources} aria-label="Holder ranking pages">
+							<span>
+								{(offset + 1).toLocaleString('en-US')}–
+								{(offset + ranking.rows.length).toLocaleString('en-US')} of{' '}
+								{ranking.count.toLocaleString('en-US')}
+							</span>
+							<button
+								type="button"
+								disabled={!offset}
+								onClick={() =>
+									page({ offset: offset - pageSize, pin: ranking.ledger })
+								}
+							>
+								Previous
+							</button>
+							<button
+								type="button"
+								disabled={offset + pageSize >= ranking.count}
+								onClick={() =>
+									page({ offset: offset + pageSize, pin: ranking.ledger })
+								}
+							>
+								Next
+							</button>
+						</nav>
+					)}
 				</>
 			) : failed ? (
 				<p>
-					Share lookup unavailable.{' '}
-					<button type="button" onClick={() => reload((n) => n + 1)}>
-						Retry
+					{pin
+						? 'That ranking snapshot is no longer available.'
+						: owner
+							? 'Live balance unavailable.'
+							: 'The ranking is unavailable. You can still check an address.'}{' '}
+					<button type="button" onClick={reset}>
+						{pin ? 'Latest ranking' : 'Retry'}
 					</button>
 				</p>
 			) : (
-				<p role="status">Checking live share balances…</p>
+				<p role="status">
+					{owner ? 'Checking live share balance…' : 'Loading holder ranking…'}
+				</p>
 			)}
 		</>
 	);

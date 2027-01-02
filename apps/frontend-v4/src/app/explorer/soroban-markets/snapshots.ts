@@ -5,7 +5,7 @@ import { loadSushi } from './sushi';
 import type { Pool } from './use-reserves';
 
 export const snapshotLedger = (p: Pool) =>
-	p.external?.ledger ?? p.snapshotLedger;
+	p.snapshotLedger;
 type Section = { pools: Pool[]; busy: boolean; failed: boolean };
 const initial: Section = { pools: [], busy: true, failed: false };
 
@@ -48,9 +48,8 @@ export function useSnapshots(live: Pool[]) {
 			for (const t of p.tokens)
 				if (t.asset || (!tokens.has(t.id) && t.decimals !== null))
 					tokens.set(t.id, t);
-		const result = new Map(live.map((p) => [p.id, p]));
-		for (const p of [...sushi.pools, ...soroswap.pools, ...aquarius.pools]) {
-			if (result.has(p.id)) continue;
+		const result = new Map<string, Pool>();
+		for (const p of [...sushi.pools, ...soroswap.pools, ...aquarius.pools, ...live]) {
 			result.set(p.id, {
 				...p,
 				tokens: p.tokens.map((t) => {
@@ -59,7 +58,7 @@ export function useSnapshots(live: Pool[]) {
 						? {
 								...t,
 								asset: known.asset ?? t.asset,
-								label: known.label ?? t.label,
+								label: t.label ?? known.label,
 								decimals: known.decimals ?? t.decimals
 							}
 						: t;

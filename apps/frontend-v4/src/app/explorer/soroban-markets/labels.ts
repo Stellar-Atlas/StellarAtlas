@@ -1,11 +1,14 @@
 import type { Pool } from './use-reserves';
+import type { MarketToken } from './market-metadata';
 
 type Token = Pool['tokens'][number];
 export const short = (id: string) => id.slice(0, 5) + '…' + id.slice(-5);
 
-export function symbol(token: Token): string {
+export function symbol(token: MarketToken): string {
 	if (token.asset === 'native') return 'XLM';
-	return token.asset?.split(':')[0] || token.label || short(token.id);
+	return (
+		token.asset?.split(':')[0] || token.label || token.name || short(token.id)
+	);
 }
 
 // Keep even the smallest unit of a large i128 reserve. Never round through Number.

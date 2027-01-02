@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { ExplorerEntityNavigation } from '@components/blockchain/explorer-entity-navigation';
 import { PageHeading } from '@components/layout/page-heading';
 import { MarketBrowser } from './market-browser';
+import styles from './markets.module.css';
 
 export const metadata: Metadata = {
 	title: 'Soroban markets · StellarAtlas',
@@ -11,12 +12,16 @@ export const metadata: Metadata = {
 
 export default function SorobanMarketsPage(): React.JSX.Element {
 	return (
-		<main className="shell">
+		<main className={'shell ' + styles.markets}>
 			<PageHeading
 				eyebrow="Explorer"
 				title="Soroban markets"
-				description="Compare token prices, balances and swap fees. Open a pool to explore its transactions and liquidity."
-				aside={<a href="/explorer/markets">Historical pair reports →</a>}
+				description="Compare prices, reserves and fees. Open a pool for trades, liquidity and holders."
+				aside={
+					<a className={styles.history} href="/explorer/markets">
+						Historical pair reports →
+					</a>
+				}
 			/>
 			<ExplorerEntityNavigation active="soroban-markets" />
 			<MarketBrowser />

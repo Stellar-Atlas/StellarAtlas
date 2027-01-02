@@ -3,6 +3,13 @@
 import { useMemo, useState } from 'react';
 import { funded, poolName, symbol, venues } from './labels';
 import { PoolRow } from './pool-row';
+import { MarketStat } from './market-stat';
+import { Protocols } from './protocols';
+import {
+	useMarketNames,
+	useIssuerLogos,
+	type MarketPool
+} from './market-metadata';
 import { type Pool, useReserves } from './use-reserves';
 import { estimatePrices, units, usd, type Mark } from './prices';
 import { snapshotLedger, useSnapshots } from './snapshots';
@@ -34,7 +41,7 @@ function poolUsd(pool: Pool, prices: Map<string, Mark>): number | null {
 	return Number.isFinite(sum) ? sum : null;
 }
 
-function match(pool: Pool, terms: string[], exactPair: boolean): boolean {
+function match(pool: MarketPool, terms: string[], exactPair: boolean): boolean {
 	if (exactPair) {
 		const symbols = pool.tokens.map((t) => symbol(t).toLowerCase());
 		return terms.every((term) => {
@@ -49,7 +56,7 @@ function match(pool: Pool, terms: string[], exactPair: boolean): boolean {
 		pool.venue,
 		pool.kind,
 		poolName(pool),
-		...pool.tokens.flatMap((t) => [t.id, t.asset])
+		...pool.tokens.flatMap((t) => [t.id, t.asset, t.name])
 	]
 		.join(' ')
 		.toLowerCase();
@@ -58,7 +65,19 @@ function match(pool: Pool, terms: string[], exactPair: boolean): boolean {
 
 export function MarketBrowser(): React.JSX.Element {
 	const { pools: live, sequence, status, retry } = useReserves();
-	const { pools, aquarius, sushi, soroswap, refresh } = useSnapshots(live);
+	const {
+		pools: rows,
+		aquarius,
+		sushi,
+		soroswap,
+		refresh
+	} = useSnapshots(live);
+	const pools = useMarketNames(
+		rows,
+		aquarius.pools,
+		soroswap.pools,
+		sushi.pools
+	);
 	const prices = useMemo(() => estimatePrices(pools), [pools]);
 	const values = useMemo(
 		() => new Map(pools.map((p) => [p.id, poolUsd(p, prices)])),
@@ -117,6 +136,7 @@ export function MarketBrowser(): React.JSX.Element {
 					a.id.localeCompare(b.id)
 			);
 	}, [pools, venue, search, filter, sort, values]);
+	const visible = useIssuerLogos(matches.slice(0, limit));
 
 	function clear(): void {
 		setSearch('');
@@ -166,27 +186,23 @@ export function MarketBrowser(): React.JSX.Element {
 			{!loading && (
 				<>
 					<div className={styles.stats}>
-						<div>
-							<span>Protocols</span>
+						<MarketStat title="Protocols" help="Protocols represented in this catalogue. Streamed pools receive reserve updates over a live connection. The other pools use periodic snapshots.">
 							<strong>{protocols.size}</strong>
 							<small>{live.length} streamed pools</small>
-						</div>
-						<div>
-							<span>Assets priced</span>
+						</MarketStat>
+						<MarketStat title="Assets priced" help="Distinct token contracts with a USD estimate, out of all tokens. An asset is thin when the weakest step on its best pricing route to USDC has less than $100 of estimated depth. This is not a guaranteed swap quote.">
 							<strong>
 								{prices.size} / {tokens.size}
 							</strong>
-							<small>{shallow} thin routes</small>
-						</div>
-						<div>
-							<span>Priced pools</span>
+							<small>{shallow} assets with thin pricing</small>
+						</MarketStat>
+						<MarketStat title="Priced pools" help="Pools with a USD estimate for every token, out of all pools. Pools missing a price are excluded rather than valued at zero.">
 							<strong>
 								{priced.length} / {pools.length}
 							</strong>
 							<small>Every leg priced</small>
-						</div>
-						<div>
-							<span>XLM · USD estimate</span>
+						</MarketStat>
+						<MarketStat title="XLM · USD estimate" help="The estimated price of one XLM using Circle USDC as a $1 reference. Atlas chooses the route with the greatest depth at its weakest step. This estimate excludes fees and price impact.">
 							<strong>
 								{usd(
 									prices.get(
@@ -195,10 +211,10 @@ export function MarketBrowser(): React.JSX.Element {
 								)}
 							</strong>
 							<small>Circle USDC reference</small>
-						</div>
+						</MarketStat>
 					</div>
 					<div className={styles.sources}>
-						<span>RPC snapshots</span>
+						<strong>RPC snapshots</strong>
 						{(
 							[
 								['Aquarius', aquarius],
@@ -226,101 +242,123 @@ export function MarketBrowser(): React.JSX.Element {
 							</span>
 						))}
 						<button type="button" disabled={busy} onClick={refresh}>
+							<svg
+								width="15"
+								height="15"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="1.8"
+								aria-hidden="true"
+							>
+								<path d="M21 5v6h-6M3 19v-6h6M20 10a8.5 8.5 0 0 0-15-3M4 14a8.5 8.5 0 0 0 15 3" />
+							</svg>
 							Refresh snapshots
 						</button>
 					</div>
 				</>
 			)}
-			<div className={styles.tools}>
-				<label className={styles.search}>
-					<svg
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="2"
-						width="19"
-						height="19"
-						aria-hidden="true"
-					>
-						<circle cx="10" cy="10" r="7" />
-						<path d="M15 15l6 6" />
-					</svg>
-					<input
-						aria-label="Search by pair, token, issuer or contract"
-						type="search"
-						placeholder="Pair, token, issuer or contract"
-						value={search}
+			<div className={styles.controls}>
+				<Protocols
+					pools={pools}
+					value={venue}
+					onChange={(v) => {
+						setVenue(v);
+						setLimit(pageSize);
+					}}
+				/>
+				<div className={styles.tools}>
+					<label className={styles.search}>
+						<svg
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							strokeWidth="2"
+							width="19"
+							height="19"
+							aria-hidden="true"
+						>
+							<circle cx="10" cy="10" r="7" />
+							<path d="M15 15l6 6" />
+						</svg>
+						<input
+							aria-label="Search by pair, token, issuer or contract"
+							type="search"
+							placeholder="Pair, token, issuer or contract"
+							value={search}
+							onChange={(e) => {
+								setSearch(e.target.value);
+								setLimit(pageSize);
+							}}
+						/>
+					</label>
+					<select
+						className={styles.selectProtocol}
+						aria-label="Protocol"
+						value={venue}
 						onChange={(e) => {
-							setSearch(e.target.value);
+							setVenue(e.target.value);
 							setLimit(pageSize);
 						}}
-					/>
-				</label>
-				<select
-					aria-label="Protocol"
-					value={venue}
-					onChange={(e) => {
-						setVenue(e.target.value);
-						setLimit(pageSize);
-					}}
-				>
-					<option value="">All protocols</option>
-					{Object.entries(venues).map(([id, name]) => (
-						<option key={id} value={id}>
-							{name}
-						</option>
-					))}
-				</select>
-				<select
-					aria-label="Pool filter"
-					value={filter}
-					onChange={(e) => {
-						setFilter(e.target.value);
-						setLimit(pageSize);
-					}}
-				>
-					<option value="">All pools</option>
-					<option value="changed">Changed this session</option>
-					<option value="priced">Priced pools</option>
-					<option value="unpriced">Missing prices</option>
-					<option>Concentrated</option>
-					<option>Stable</option>
-					<option>Weighted</option>
-					<option>Constant product</option>
-				</select>
-				<select
-					aria-label="Sort pools"
-					value={sort}
-					onChange={(e) => {
-						setSort(e.target.value);
-						setLimit(pageSize);
-					}}
-				>
-					<option value="featured">Featured pairs</option>
-					<option value="value">Highest value</option>
-					<option value="fee">Lowest fixed fee</option>
-					<option value="name">Pair A–Z</option>
-				</select>
-			</div>
-			<div className={styles.hints}>
-				<span>Try a pair</span>
-				{['XLM / USDC', 'AQUA / XLM', 'BLND / USDC'].map((pair) => (
-					<button
-						type="button"
-						key={pair}
-						onClick={() => {
-							clear();
-							setSearch(pair);
+					>
+						<option value="">All protocols</option>
+						{Object.entries(venues).map(([id, name]) => (
+							<option key={id} value={id}>
+								{name}
+							</option>
+						))}
+					</select>
+					<select
+						aria-label="Pool filter"
+						value={filter}
+						onChange={(e) => {
+							setFilter(e.target.value);
+							setLimit(pageSize);
 						}}
 					>
-						{pair}
-					</button>
-				))}
-				{filtered && (
-					<button type="button" onClick={clear}>
-						Clear filters
-					</button>
-				)}
+						<option value="">All pools</option>
+						<option value="changed">Changed this session</option>
+						<option value="priced">Priced pools</option>
+						<option value="unpriced">Missing prices</option>
+						<option>Concentrated</option>
+						<option>Stable</option>
+						<option>Weighted</option>
+						<option>Constant product</option>
+					</select>
+					<select
+						aria-label="Sort pools"
+						value={sort}
+						onChange={(e) => {
+							setSort(e.target.value);
+							setLimit(pageSize);
+						}}
+					>
+						<option value="featured">Featured pairs</option>
+						<option value="value">Highest value</option>
+						<option value="fee">Lowest fixed fee</option>
+						<option value="name">Pair A–Z</option>
+					</select>
+				</div>
+				<div className={styles.hints}>
+					<span>Try a pair</span>
+					{['XLM / USDC', 'AQUA / XLM', 'BLND / USDC'].map((pair) => (
+						<button
+							type="button"
+							key={pair}
+							onClick={() => {
+								clear();
+								setSearch(pair);
+							}}
+						>
+							{pair}
+						</button>
+					))}
+					{filtered && (
+						<button type="button" onClick={clear}>
+							Clear filters
+						</button>
+					)}
+				</div>
 			</div>
 			{loading ? (
 				<p className={styles.empty} aria-busy="true">
@@ -354,7 +392,7 @@ export function MarketBrowser(): React.JSX.Element {
 							<span>USD / token</span>
 							<span>Balances</span>
 						</div>
-						{matches.slice(0, limit).map((pool) => (
+						{visible.map((pool) => (
 							<PoolRow
 								key={pool.id}
 								pool={pool}
@@ -376,16 +414,20 @@ export function MarketBrowser(): React.JSX.Element {
 					)}
 				</>
 			)}
-			<p className={styles.note}>
-				USD estimates use Circle USDC as $1 and the deepest available route of
-				up to four pools. Thin means less than $100 of estimated backing at the
-				weakest step. These are indicative prices, not trade quotes. Stable pool
-				ratios are not used as prices. A dash means no priced route or unknown
-				precision. The reserve stream covers observed Aquarius, Phoenix, Curve
-				and Comet pools. Additional Aquarius, Sushi and Soroswap pools are
-				snapshots. Refresh to update them. Different issuers can use the same
-				symbol. Open a row to check the issuer and token address.
-			</p>
+			<details className={styles.note}>
+				<summary>How prices and updates work</summary>
+				<p>
+					USD estimates use Circle USDC as $1 and the deepest available route of
+					up to four pools. Thin means under $100 of estimated backing at the
+					weakest step. A dash means no route or unknown precision. Stable pool
+					ratios are excluded. These are not trade quotes.
+				</p>
+				<p>
+					Streamed balances update at ledger close. Use Refresh snapshots for
+					pools marked Snapshot. Names and logos do not verify a token. Check
+					the issuer and contract in the expanded row.
+				</p>
+			</details>
 		</section>
 	);
 }

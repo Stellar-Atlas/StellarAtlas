@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { loadActivity, loadLiquidity, type PoolEvent } from './activity';
 import { amount, short, symbol } from './labels';
 import { Holders } from './pool-holders';
-import { type Mark, units, usd } from './prices';
+import type { Mark } from './prices';
+import { HistoryVolume, RecentVolume, periods, type Period } from './history-volume';
 import type { Pool } from './use-reserves';
 import styles from './markets.module.css';
 
@@ -13,12 +14,7 @@ type EventList = { events: PoolEvent[]; pool: Pool; prices: Map<string, Mark> };
 
 function address(id: string) {
 	return (
-		<a
-			href={
-				'/explorer/' + (id.startsWith('G') ? 'accounts/' : 'contracts/') + id
-			}
-			title={id}
-		>
+		<a href={'/explorer/' + (id.startsWith('G') ? 'accounts/' : 'contracts/') + id} title={id}>
 			{short(id)}
 		</a>
 	);
@@ -29,61 +25,6 @@ function tokens(pool: Pool, event: PoolEvent) {
 		const meta = pool.tokens.find((t) => t.id === token);
 		return meta ? [{ ...meta, raw }] : [];
 	});
-}
-
-function Volume({ pool, prices, events }: EventList): React.JSX.Element {
-	const rows = new Map<string, { swaps: number; total: number }>();
-	let excluded = 0;
-	let thin = false;
-	for (const event of events) {
-		if (event.kind !== 'swap') continue;
-		const input = tokens(pool, event)[0];
-		const price = input && prices.get(input.id);
-		const size = input && units(input);
-		if (
-			!event.account ||
-			!price ||
-			!size ||
-			!Number.isFinite(size * price.price)
-		) {
-			excluded++;
-			continue;
-		}
-		thin ||= price.depth < 100;
-		const entry = rows.get(event.account) ?? { swaps: 0, total: 0 };
-		entry.total += size * price.price;
-		entry.swaps++;
-		rows.set(event.account, entry);
-	}
-	const ranks = [...rows].sort((a, b) => b[1].total - a[1].total);
-	const peak = ranks[0]?.[1].total ?? 1;
-	return (
-		<>
-			<p>
-				Swap input at current estimated prices, counted once. Contract callers
-				can represent many traders.
-				{thin && ' Includes thin markets.'}
-				{excluded > 0 && ' ' + excluded + ' swaps lack a caller or price.'}
-			</p>
-			{!rows.size && (
-				<p>No priced swaps with a known caller in these events.</p>
-			)}
-			<div className={styles.scroller}>
-				{ranks.map(([id, row], i) => (
-					<div key={id} className={styles.rank}>
-						<span>
-							{i + 1}. {address(id)}
-						</span>
-						<span>
-							{row.swaps} {row.swaps === 1 ? 'swap' : 'swaps'}
-						</span>
-						<strong>{usd(row.total)}</strong>
-						<i style={{ width: (row.total / peak) * 100 + '%' }} />
-					</div>
-				))}
-			</div>
-		</>
-	);
 }
 
 function ActivityRows({ pool, events }: Pick<EventList, 'pool' | 'events'>) {
@@ -118,11 +59,7 @@ function ActivityRows({ pool, events }: Pick<EventList, 'pool' | 'events'>) {
 	);
 }
 
-export function PoolActivity({
-	pool,
-	sequence,
-	prices
-}: Props): React.JSX.Element {
+export function PoolActivity({ pool, sequence, prices }: Props): React.JSX.Element {
 	const [tab, select] = useState<Tab>('Transactions');
 	const [page, setPage] = useState<Awaited<ReturnType<typeof loadActivity>>>();
 	const [extra, extend] = useState<Awaited<ReturnType<typeof loadLiquidity>>>();
@@ -132,12 +69,15 @@ export function PoolActivity({
 	const [revision, refresh] = useState(0);
 	const latest = useRef({ pool, sequence });
 	const holders = tab === 'LP holders';
+	const [period, choosePeriod] = useState<Period>('Recent');
+	const volume = tab === 'Top volume';
+	const indexed = volume && period !== 'Recent';
 	useEffect(() => {
 		latest.current = { pool, sequence };
 	}, [pool, sequence]);
 
 	useEffect(() => {
-		if (holders) return;
+		if (holders || indexed) return;
 		const controller = new AbortController();
 		const { signal } = controller;
 		let fetching = false;
@@ -167,13 +107,14 @@ export function PoolActivity({
 			controller.abort();
 			clearInterval(timer);
 		};
-	}, [holders, revision]);
+	}, [holders, indexed, revision]);
 
 	const liquidity = tab === 'Liquidity';
 	const extended =
 		liquidity &&
 		((pool.venue === 'aquarius' && pool.kind !== 'Concentrated') ||
-			pool.venue === 'soroswap' || pool.venue === 'sushi');
+			pool.venue === 'soroswap' ||
+			pool.venue === 'sushi');
 	useEffect(() => {
 		if (!extended) return;
 		const controller = new AbortController();
@@ -197,9 +138,7 @@ export function PoolActivity({
 	const activity = liquidity
 		? [
 				...recent.filter((e) => e.kind === 'liquidity'),
-				...(supplement?.events.filter(
-					(e) => e.ledger < (page?.first ?? Infinity)
-				) ?? [])
+				...(supplement?.events.filter((e) => e.ledger < (page?.first ?? Infinity)) ?? [])
 			]
 		: recent;
 
@@ -207,25 +146,35 @@ export function PoolActivity({
 		<div className={styles.activity}>
 			<div className={styles.tabs}>
 				{tabs.map((name) => (
-					<button
-						type="button"
-						key={name}
-						aria-pressed={name === tab}
-						onClick={() => select(name)}
-					>
-						{name}
+					<button type="button" key={name} aria-pressed={name === tab} onClick={() => select(name)}>
+						{name === 'LP holders' && pool.kind === 'Concentrated' ? 'Liquidity bands' : name}
 					</button>
 				))}
 			</div>
-			{holders ? (
+			{volume && (
+				<div className={styles.tabs} role="group" aria-label="Volume period">
+					{periods.map((name) => (
+						<button
+							key={name}
+							type="button"
+							aria-pressed={name === period}
+							onClick={() => choosePeriod(name)}
+						>
+							{name}
+						</button>
+					))}
+				</div>
+			)}
+			{indexed ? (
+				<HistoryVolume pool={pool} key={pool.id + period} period={period} prices={prices} />
+			) : holders ? (
 				<Holders pool={pool} sequence={sequence} />
 			) : (
 				<>
 					<div className={styles.sources}>
 						{page && (
 							<span>
-								Ledgers{' '}
-								{(supplement?.first ?? page.first).toLocaleString('en-US')}–
+								Ledgers {(supplement?.first ?? page.first).toLocaleString('en-US')}–
 								{page.last.toLocaleString('en-US')}
 								{(page.partial ||
 									supplement?.partial ||
@@ -241,38 +190,29 @@ export function PoolActivity({
 							</span>
 						)}
 						{failed && (
-							<span role="status">
-								Activity unavailable.{page && ' Showing previous results.'}
-							</span>
+							<span role="status">Activity unavailable.{page && ' Showing previous results.'}</span>
 						)}
-						<button
-							type="button"
-							disabled={busy}
-							onClick={() => refresh((n) => n + 1)}
-						>
+						<button type="button" disabled={busy} onClick={() => refresh((n) => n + 1)}>
 							{busy ? 'Updating…' : 'Refresh activity'}
 						</button>
 					</div>
-					{!page && supplement && (
-						<ActivityRows pool={pool} events={activity} />
-					)}
+					{!page && supplement && <ActivityRows pool={pool} events={activity} />}
 					{liquidity && !extended && (
 						<p>
-							Liquidity decoding is not available for this pool. See
-							Transactions for its contract events.
+							Liquidity decoding is not available for this pool. See Transactions for its contract
+							events.
 						</p>
 					)}
 					{page &&
 						(!liquidity || extended) &&
 						(tab === 'Top volume' ? (
-							<Volume pool={pool} events={page.events} prices={prices} />
+							<RecentVolume pool={pool} events={page.events} prices={prices} />
 						) : (
 							<ActivityRows pool={pool} events={activity} />
 						))}
 					<p>
-						Successful contract events · refreshes every 30 seconds. Only
-						decoded swaps and liquidity events count toward their respective
-						views.
+						Successful contract events · refreshes every 30 seconds. Only decoded swaps and liquidity
+						events count toward their respective views.
 					</p>
 				</>
 			)}

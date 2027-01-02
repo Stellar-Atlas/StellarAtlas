@@ -142,6 +142,7 @@ function decode(
 		paused: null,
 		changedAt: null,
 		weights: null,
+		snapshotLedger: ledger,
 		external: { ledger, liquidity, tick, sqrtPrice }
 	};
 }

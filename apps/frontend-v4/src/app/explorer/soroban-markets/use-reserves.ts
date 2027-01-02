@@ -89,7 +89,7 @@ function weightLabels(data: unknown): string[] {
 	return units.map((n) => String((n * 100) / Number(scale)));
 }
 
-function decode(id: string, data: unknown, basket: boolean): Pool {
+function decode(id: string, data: unknown, basket: boolean, ledger: number): Pool {
 	check(record(data));
 	const { venue, observed = false, decimals } = data;
 	check(typeof observed === 'boolean' && basket === (venue === 'curve'));
@@ -130,9 +130,21 @@ function decode(id: string, data: unknown, basket: boolean): Pool {
 	check(
 		(venue === 'aquarius' && (poolType === 0 || poolType === 1)) ||
 			(venue === 'phoenix' && poolType === 0) ||
-			(venue === 'comet' && poolType === 2)
+			(venue === 'comet' && poolType === 2) ||
+			(venue === 'sushi' && poolType === 3) ||
+			(venue === 'soroswap' && poolType === 0)
 	);
-	check(uint(feeBps, 10000) && data.tokenA !== data.tokenB);
+	let external: Pool['external'];
+	if (venue === 'sushi') {
+		const { concentrated } = data;
+		check(record(concentrated));
+		const { tick, liquidity, sqrtPrice } = concentrated;
+		check(typeof tick === 'number' && Number.isSafeInteger(tick));
+		check(typeof liquidity === 'string' && /^\d{1,39}$/.test(liquidity));
+		check(typeof sqrtPrice === 'string' && /^\d{1,78}$/.test(sqrtPrice));
+		external = { ledger, tick, liquidity, sqrtPrice };
+	}
+	check((uint(feeBps, 10000) || (venue === 'sushi' && typeof feeBps === 'number' && feeBps >= 0 && feeBps <= 10000)) && data.tokenA !== data.tokenB);
 	check(decimals === null || (list(decimals) && decimals.length === 2));
 	check(swapPaused === null || typeof swapPaused === 'boolean');
 	check(emergencyMode === null || typeof emergencyMode === 'boolean');
@@ -142,7 +154,8 @@ function decode(id: string, data: unknown, basket: boolean): Pool {
 		observed,
 		feeBps,
 		changedAt: null,
-		kind:
+		...(external ? { external } : {}),
+		kind: poolType === 3 ? 'Concentrated' :
 			poolType === 2
 				? 'Weighted'
 				: poolType === 1
@@ -179,7 +192,7 @@ function apply(frame: unknown, prior: Book | null): Book {
 	check(
 		record(frame) && frame.type === 'reserves' && frame.snapshot === !prior
 	);
-	const { sequence, hash, previousHash, contracts, baskets } = frame;
+	const { sequence, hash, previousHash, contracts, baskets, additional = [] } = frame;
 	check(
 		uint(sequence) &&
 			sequence > 0 &&
@@ -190,17 +203,17 @@ function apply(frame: unknown, prior: Book | null): Book {
 		typeof previousHash === 'string' &&
 			digest.test(previousHash) &&
 			list(contracts) &&
-			list(baskets)
+			list(baskets) && list(additional)
 	);
 	check(
 		!prior || (sequence === prior.sequence + 1 && previousHash === prior.hash)
 	);
-	if (prior && !contracts.length && !baskets.length)
+	if (prior && !contracts.length && !baskets.length && !additional.length)
 		return { ...prior, sequence, hash };
 
 	// Publish atomically. A bad row or a gap invalidates the whole delta.
 	const rows = new Map(prior?.rows);
-	for (const group of [contracts, baskets]) {
+	for (const group of [contracts, baskets, additional]) {
 		for (const change of group) {
 			check(record(change));
 			const { contract: id, action, pool } = change;
@@ -217,7 +230,7 @@ function apply(frame: unknown, prior: Book | null): Book {
 				rows.delete(id);
 				continue;
 			}
-			const next = decode(id, pool, group === baskets);
+			const next = decode(id, pool, group === baskets, sequence);
 			const prev = rows.get(id);
 			if (
 				prev &&
