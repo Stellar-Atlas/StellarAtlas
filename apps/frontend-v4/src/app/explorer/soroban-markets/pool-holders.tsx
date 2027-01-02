@@ -44,7 +44,7 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 		save(undefined);
 		fail(false);
 		const pending = owner
-			? loadHolders(at.pool, at.sequence, signal, [owner])
+			? loadHolders(at.pool, signal, [owner])
 			: loadRanking(at.pool, offset, pin, signal);
 		pending
 			.then((result) => {
@@ -73,9 +73,9 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 				{owner
 					? 'Direct check of the latest available share balance.'
 					: ranking?.complete
-						? 'All indexed holders, ordered by share balance.'
+						? 'Live balances account for the entire share supply.'
 						: ranking
-							? 'Partial ranking. Missing history can affect balances and ranks. Check an address for its live balance.'
+							? 'Live balances for known addresses on this page, sorted by shares. Other holders may be missing.'
 							: 'Ranked by shares held. Check any address against the latest ledger.'}
 			</p>
 			<form
@@ -120,16 +120,19 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 						</a>
 						<span>
 							{ranking
-								? ranking.count.toLocaleString('en-US') + ' indexed holders'
+								? ranking.count.toLocaleString('en-US') + ' indexed addresses'
 								: 'Live lookup'}{' '}
-							· Ledger {data.ledger.toLocaleString('en-US')}
+							· Balance snapshot at ledger {data.ledger.toLocaleString('en-US')}
 						</span>
+						{ranking && ranking.checked < ranking.pageCount && (
+							<span>{ranking.pageCount - ranking.checked} entries unconfirmed at this ledger</span>
+						)}
 						{ranking?.sum &&
 							data.total &&
 							BigInt(ranking.sum) <= BigInt(data.total) &&
 							data.total !== '0' && (
 								<span>
-									{percent(ranking.sum, data.total)} of supply indexed
+									{percent(ranking.sum, data.total)} of supply confirmed on this page
 								</span>
 							)}
 						<button type="button" onClick={reset}>
@@ -149,8 +152,8 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 						{data.rows.map((r, i) => (
 							<div key={r.owner} className={styles.rank}>
 								<span>
-									{ranking
-										? (offset + i + 1).toLocaleString('en-US') + '. '
+									{ranking?.complete
+										? (i + 1).toLocaleString('en-US') + '. '
 										: ''}
 									<a
 										title={r.owner}
@@ -180,14 +183,14 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 						<nav className={styles.sources} aria-label="Holder ranking pages">
 							<span>
 								{(offset + 1).toLocaleString('en-US')}–
-								{(offset + ranking.rows.length).toLocaleString('en-US')} of{' '}
+								{(offset + ranking.pageCount).toLocaleString('en-US')} of{' '}
 								{ranking.count.toLocaleString('en-US')}
 							</span>
 							<button
 								type="button"
 								disabled={!offset}
 								onClick={() =>
-									page({ offset: offset - pageSize, pin: ranking.ledger })
+									page({ offset: offset - pageSize, pin: ranking.indexLedger })
 								}
 							>
 								Previous
@@ -196,7 +199,7 @@ export function Holders({ pool, sequence }: { pool: Pool; sequence: number }) {
 								type="button"
 								disabled={offset + pageSize >= ranking.count}
 								onClick={() =>
-									page({ offset: offset + pageSize, pin: ranking.ledger })
+									page({ offset: offset + pageSize, pin: ranking.indexLedger })
 								}
 							>
 								Next

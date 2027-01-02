@@ -89,6 +89,13 @@ export function MarketBrowser(): React.JSX.Element {
 	const shallow = [...prices.values()].filter((p) => p.depth < 100).length;
 	const priced = pools.filter((p) => values.get(p.id) != null);
 	const protocols = new Set(pools.map((p) => p.venue));
+	const streamedIds = new Set(live.map((p) => p.id));
+	function sourceLabel(snapshot: Pool[]) {
+		if (!snapshot.length) return 'No pools';
+		const remaining = snapshot.filter((p) => !streamedIds.has(p.id)).length;
+		if (!remaining) return status === 'live' ? 'All streamed' : 'Reconnecting';
+		return remaining + ' snapshot only';
+	}
 	const latest = Math.max(
 		sequence ?? 0,
 		...pools.map((p) => snapshotLedger(p) ?? 0)
@@ -186,7 +193,7 @@ export function MarketBrowser(): React.JSX.Element {
 			{!loading && (
 				<>
 					<div className={styles.stats}>
-						<MarketStat title="Protocols" help="Protocols represented in this catalogue. Streamed pools receive reserve updates over a live connection. The other pools use periodic snapshots.">
+						<MarketStat title="Protocols" help="Protocols represented in this catalogue. Streamed pools receive reserve updates over a live connection. Other pools use on-demand snapshots. Select Refresh snapshots to update them.">
 							<strong>{protocols.size}</strong>
 							<small>{live.length} streamed pools</small>
 						</MarketStat>
@@ -214,7 +221,7 @@ export function MarketBrowser(): React.JSX.Element {
 						</MarketStat>
 					</div>
 					<div className={styles.sources}>
-						<strong>RPC snapshots</strong>
+						<strong>Reserve sources</strong>
 						{(
 							[
 								['Aquarius', aquarius],
@@ -230,15 +237,7 @@ export function MarketBrowser(): React.JSX.Element {
 										? source.pools.length
 											? 'Previous snapshot'
 											: 'Unavailable'
-										: pools.filter(
-												(p) =>
-													p.venue ===
-														(source === aquarius
-															? 'aquarius'
-															: source === sushi
-																? 'sushi'
-																: 'soroswap') && snapshotLedger(p)
-											).length + ' pools'}
+										: sourceLabel(source.pools)}
 							</span>
 						))}
 						<button type="button" disabled={busy} onClick={refresh}>
