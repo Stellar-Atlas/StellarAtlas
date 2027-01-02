@@ -22,53 +22,11 @@ function address(value: unknown): value is string {
 	);
 }
 
-// One bounded page discovers candidates only. Events do not establish a balance.
-async function recent(token: string, sequence: number, signal: AbortSignal) {
-	const filters = new URLSearchParams({
-		view: 'typed',
-		type_code: '1',
-		successful: 'true',
-		in_successful_contract_call: 'true',
-		min_ledger: String(Math.max(1, sequence - 20000)),
-		max_ledger: String(sequence),
-		limit: '100'
-	});
-	const response = await fetch(
-		api + '/v1/analytics/contracts/' + token + '/events?' + filters,
-		{ signal }
-	);
-	if (!response.ok) throw new Error('Share activity unavailable');
-	const { items, contractId } = obj(await response.json());
-	if (!Array.isArray(items) || items.length > 100 || contractId !== token)
-		throw new Error('Invalid share activity');
-	const owners: string[] = [];
-	for (const item of items) {
-		const { topicsJson } = obj(item);
-		if (typeof topicsJson !== 'string') continue;
-		let topics: unknown[];
-		try {
-			topics = list(JSON.parse(topicsJson));
-		} catch {
-			continue;
-		}
-		const event = obj(topics[0]).symbol;
-		if (event !== 'mint' && event !== 'burn' && event !== 'transfer') continue;
-		// A mint may include the admin before the recipient.
-		const parties =
-			event === 'transfer' ? topics.slice(1, 3) : topics.slice(-1);
-		for (const party of parties) {
-			const owner = obj(party).address;
-			if (address(owner)) owners.push(owner);
-		}
-	}
-	return owners;
-}
-
 export async function loadHolders(
 	pool: Pool,
-	sequence: number,
 	signal: AbortSignal,
-	owners: string[] = []
+	owners: string[],
+	indexedToken?: string
 ) {
 	if (!['aquarius', 'phoenix', 'soroswap'].includes(pool.venue))
 		throw new Error('Unsupported pool');
@@ -77,20 +35,16 @@ export async function loadHolders(
 	const token =
 		pool.venue === 'soroswap'
 			? pool.id
-			: shareToken(pool, (await read([key], signal)).data);
+			: indexedToken ?? shareToken(pool, (await read([key], signal)).data);
 	if (!token) throw new Error('Share token unavailable');
-	const candidates = owners.length
-		? owners
-		: await recent(token, sequence, signal);
 	const keys = [key];
 	if (token !== pool.id) keys.push(instanceKey(token));
 	// One getLedgerEntries batch (200 keys) keeps supply and balances at
-	// the same ledger. Only the event sample can be trimmed, never a lookup.
+	// the same ledger. Only the address list comes from the index, never the balances.
 	const ids = new Set<string>();
-	for (const id of candidates) {
+	for (const id of owners) {
 		if (!address(id) || id === pool.id || ids.has(id)) continue;
 		if (keys.length === 200) {
-			if (!owners.length) break;
 			throw new Error('Too many owners for a single ledger snapshot');
 		}
 		ids.add(id);
@@ -122,15 +76,12 @@ export async function loadHolders(
 	return { token, rows, ledger, total, decimals, checked: balances.size };
 }
 export const pageSize = 100;
-export type Ranking = {
-	token: string;
-	ledger: number;
-	total: string | null;
-	decimals: number | null;
+export type Ranking = Awaited<ReturnType<typeof loadHolders>> & {
 	count: number;
+	indexLedger: number;
+	pageCount: number;
 	complete: boolean;
-	sum: string | null;
-	rows: { owner: string; raw: string }[];
+	sum: string;
 };
 
 function check(value: unknown): asserts value {
@@ -154,59 +105,27 @@ export async function loadRanking(
 	);
 	if (!response.ok) throw new Error('Share ranking unavailable');
 	const payload = obj(await response.json());
-	const {
-		token,
-		ledger,
-		total = null,
-		decimals = null,
-		complete,
-		count,
-		rows,
-		sum = null
-	} = payload;
+	const { token, ledger, count, rows } = payload;
 	check(typeof token === 'string' && isContractAccount(token));
-	check(
-		typeof ledger === 'number' &&
-			Number.isSafeInteger(ledger) &&
-			ledger > 0 &&
-			(!pin || ledger === pin)
-	);
-	check(
-		typeof count === 'number' &&
-			Number.isSafeInteger(count) &&
-			count >= 0 &&
-			typeof complete === 'boolean'
-	);
-	check(
-		total === null ||
-			(typeof total === 'string' && unsigned(total, 128) !== null)
-	);
-	check(
-		sum === null || (typeof sum === 'string' && unsigned(sum, 128) !== null)
-	);
-	check(
-		decimals === null ||
-			(typeof decimals === 'number' &&
-				Number.isInteger(decimals) &&
-				decimals >= 0 &&
-				decimals <= 255)
-	);
-	check(
-		Array.isArray(rows) && rows.length === Math.min(pageSize, count - offset)
-	);
-	const seen = new Set<string>();
-	let last: bigint | null = null;
-	const page = rows.map((item: unknown) => {
-		const { owner, raw } = obj(item);
-		check(address(owner) && owner !== pool.id && !seen.has(owner));
-		check(
-			typeof raw === 'string' && unsigned(raw, 127) !== null && raw !== '0'
-		);
-		const balance = BigInt(raw);
-		check(last === null || balance <= last);
-		last = balance;
-		seen.add(owner);
-		return { owner, raw };
+	check(typeof ledger === 'number' && Number.isSafeInteger(ledger) && ledger > 0 && (!pin || ledger === pin));
+	check(typeof count === 'number' && Number.isSafeInteger(count) && count >= offset);
+	check(Array.isArray(rows) && rows.length === Math.min(pageSize, count - offset));
+	const owners = rows.map((item: unknown) => {
+		const { owner } = obj(item);
+		check(address(owner) && owner !== pool.id);
+		return owner;
 	});
-	return { token, ledger, total, decimals, count, complete, rows: page, sum };
+	check(new Set(owners).size === owners.length);
+	const current = await loadHolders(pool, signal, owners, token);
+	check(current.ledger >= ledger);
+	const sum = current.rows.reduce((n, r) => n + BigInt(r.raw), 0n).toString();
+	return {
+		...current,
+		indexLedger: ledger,
+		pageCount: owners.length,
+		count,
+		sum,
+		complete: count === owners.length && current.checked === count &&
+			sum !== '0' && current.total === sum
+	};
 }
