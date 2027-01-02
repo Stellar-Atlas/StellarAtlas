@@ -8,10 +8,19 @@ import {
 
 export type Pool = {
 	id: string;
-	venue: 'aquarius' | 'phoenix' | 'comet' | 'curve';
-	kind: 'Constant product' | 'Stable' | 'Weighted';
+	venue: 'aquarius' | 'phoenix' | 'comet' | 'curve' | 'sushi' | 'soroswap';
+	snapshotLedger?: number;
+	kind: 'Constant product' | 'Stable' | 'Weighted' | 'Concentrated';
+	external?: {
+		ledger: number;
+		liquidity: string;
+		tick: number;
+		sqrtPrice: string;
+	};
+	baseFeeBps?: number;
 	tokens: {
 		id: string;
+		label?: string;
 		asset: string | null;
 		decimals: number | null;
 		raw: string;
@@ -104,6 +113,11 @@ function decode(id: string, data: unknown, basket: boolean): Pool {
 			kind: 'Stable',
 			changedAt: null,
 			feeBps: null,
+			...(record(data.parameters) &&
+			typeof data.parameters.fee === 'string' &&
+			/^\d{1,10}$/.test(data.parameters.fee)
+				? { baseFeeBps: Number(data.parameters.fee) / 1_000_000 }
+				: {}),
 			paused: null,
 			weights: null,
 			tokens: tokens.map((t, i) =>

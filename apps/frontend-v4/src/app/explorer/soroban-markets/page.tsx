@@ -5,15 +5,19 @@ import { MarketBrowser } from './market-browser';
 
 export const metadata: Metadata = {
 	title: 'Soroban markets · StellarAtlas',
-	description: 'Compare live token reserves and fees across Soroban liquidity pools on Stellar.'
+	description:
+		'Compare live token reserves and fees across Soroban liquidity pools on Stellar.'
 };
 
 export default function SorobanMarketsPage(): React.JSX.Element {
 	return (
 		<main className="shell">
-			<PageHeading eyebrow="Explorer" title="Soroban markets"
-				description="Compare pool reserves and fees. Open a pool to check the exact assets and contract."
-				aside={<a href="/explorer/markets">Historical pair reports →</a>} />
+			<PageHeading
+				eyebrow="Explorer"
+				title="Soroban markets"
+				description="Compare token prices, balances and swap fees. Open a pool to explore its transactions and liquidity."
+				aside={<a href="/explorer/markets">Historical pair reports →</a>}
+			/>
 			<ExplorerEntityNavigation active="soroban-markets" />
 			<MarketBrowser />
 		</main>
